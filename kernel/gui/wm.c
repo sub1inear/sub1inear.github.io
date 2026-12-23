@@ -306,7 +306,7 @@ static void compose(void) {
             fill(&back, tx, ty, 3, 40, C_ORANGE);
             text(&back, &F_TEXT, tx + 18, ty + 11, toast_msg, C_TEXT);
         }
-        draw_cursor();
+        if (!host_present) draw_cursor(); // a browser shows its own
         flush(x, y, w, h);
     }
     ndmg = 0;
@@ -384,7 +384,7 @@ static void on_mouse(struct event *e) {
     mx = CLAMP(e->relative ? mx + e->x : e->x * 4 / gfx_scale, 0, back.w - 1);
     my = CLAMP(e->relative ? my + e->y : e->y * 4 / gfx_scale, 0, back.h - 1);
     buttons = e->buttons;
-    if (mx != ox || my != oy) {
+    if (!host_present && (mx != ox || my != oy)) {
         damage(ox, oy, 12, 18);
         damage(mx, my, 12, 18);
     }
