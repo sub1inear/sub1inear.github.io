@@ -73,7 +73,9 @@ function fail(error) {
 async function start() {
   const [{ V86 }, image] = await Promise.all([
     import("./vendor/libv86.mjs"),
-    fetch("sub1inear.img").then(r => r.ok ? r.arrayBuffer() : Promise.reject(new Error("disk image: " + r.status))),
+    fetch("sub1inear.img.gz").then(r => r.ok
+      ? new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()
+      : Promise.reject(new Error("disk image: " + r.status))),
   ]);
   // The boot sector has two fields for the screen size we want.
   const sector = new DataView(image);

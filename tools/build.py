@@ -6,7 +6,7 @@
 
 Needs clang, ld.lld and Pillow. Every blog/*.md is published; blog/drafts/ is not.
 """
-import calendar, functools, http.server, re, shutil, struct, subprocess, sys, time
+import calendar, functools, gzip, http.server, re, shutil, struct, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageOps
@@ -156,7 +156,7 @@ def build_image():
 def build_site(posts):
     shutil.rmtree(SITE, ignore_errors=True)
     shutil.copytree(ROOT / "web", SITE)
-    shutil.copy(OUT / "sub1inear.img", SITE)
+    (SITE / "sub1inear.img.gz").write_bytes(gzip.compress((OUT / "sub1inear.img").read_bytes(), 9))
     shutil.copytree(ROOT / "blog/images", SITE / "assets/images")  # posts elsewhere link to these
     shutil.copy(ROOT / "tools/font/JetBrainsMono-Regular.ttf", SITE / "vendor")
     shutil.copy(ROOT / "tools/font/OFL.txt", SITE / "vendor/OFL.txt")
