@@ -150,8 +150,6 @@ typedef struct {
 typedef struct { int w, h, pw, ph; const u32 *offs; const u8 *bits; } Font;
 extern Font F_TEXT, F_BOLD, F_HEAD;
 extern Surf screen, back;
-#define SCREEN_MAX_W 3840 // also in web/index.html and web/vendor/libv86.mjs
-#define SCREEN_MAX_H 2880
 extern int gfx_scale; // real pixels per four logical ones
 
 #define C_BG 0x171717

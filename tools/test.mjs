@@ -119,6 +119,13 @@ const scenarios = {
       m.size(w, h);
       m.shot(`${w}x${h}-${scale}`);
     }
+    // Asking for more than the adapter can do must settle on what it granted.
+    m.host("display 5000 4000 200");
+    await sleep(400);
+    await m.until("clamped size", () => {
+      m.host("display > /tmp/d; host /tmp/d");
+      return m.sent.some(s => s.includes("3840x2880 at 200%"));
+    });
     ok(!m.log.includes("panic"), "no panic");
   },
   shell1: () => commands("shell1", 0),

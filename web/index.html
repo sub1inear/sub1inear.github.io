@@ -115,7 +115,7 @@ async function start() {
   emulator.add_listener("emulator-ready", () => { $("message").textContent = "Booting"; $("fill").style.width = "100%"; });
   emulator.add_listener("screen-set-size", ([w, h, bpp]) => {
     if (bpp !== 32) return;
-    if (w === mode.w && h === mode.h) { W = w; H = h; fit(); } // a mode change took effect
+    if (booted) { W = w; H = h; fit(); } // set by the kernel, not the BIOS
     screen.classList.add("on");
     $("status").hidden = true;
     $("keys").hidden = false;

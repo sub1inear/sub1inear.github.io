@@ -25,14 +25,15 @@ void gfx_mode(int w, int h, int scale) {
     int stride = b->pitch / 4;
     outw(0x1ce, 0);
     if ((inw(0x1cf) & 0xfff0) == 0xb0c0 && w >= 320 && h >= 320) {
-        w = MIN(w, SCREEN_MAX_W) & ~7;
-        h = MIN(h, SCREEN_MAX_H);
-        stride = w;
         dispi(4, 0);
-        dispi(1, w);
+        dispi(1, w & ~7);
         dispi(2, h);
         dispi(3, 32);
         dispi(4, 0x41);
+        outw(0x1ce, 1); // the adapter has its own limits, so ask what we got
+        w = stride = inw(0x1cf);
+        outw(0x1ce, 2);
+        h = inw(0x1cf);
     } else {
         w = b->width;
         h = b->height;

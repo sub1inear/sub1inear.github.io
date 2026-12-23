@@ -6,7 +6,7 @@
 
 Needs clang, ld.lld and Pillow. Every blog/*.md is published; blog/drafts/ is not.
 """
-import calendar, functools, gzip, http.server, re, shutil, struct, subprocess, sys, time
+import calendar, functools, gzip, hashlib, http.server, re, shutil, struct, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageOps
@@ -165,6 +165,10 @@ def build_site(posts):
     shutil.copytree(ROOT / "blog/images", SITE / "assets/images")  # posts elsewhere link to these
     shutil.copy(ROOT / "tools/font/JetBrainsMono-Regular.ttf", SITE / "vendor")
     shutil.copy(ROOT / "tools/font/OFL.txt", SITE / "vendor/OFL.txt")
+    # Browsers cache files separately, so a changed file needs a new address.
+    index = SITE / "index.html"
+    stamp = lambda m: m[0] + "?v=" + hashlib.sha256((SITE / m[0]).read_bytes()).hexdigest()[:10]
+    index.write_text(re.sub(r"vendor/[\w-]+\.\w+|sub1inear\.img\.gz", stamp, index.read_text(encoding="utf-8")), encoding="utf-8")
     for post in posts:  # old blog addresses open the same post inside the OS
         page = SITE / post["url"]
         page.parent.mkdir(parents=True, exist_ok=True)

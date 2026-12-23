@@ -484,7 +484,7 @@ static int c_app(struct sh *s, int argc, char **argv) { // about, projects, blog
     return 0;
 }
 static int c_display(struct sh *s, int argc, char **argv) {
-    if (argc == 4) display_set(CLAMP(atoi(argv[1]), 480, SCREEN_MAX_W), CLAMP(atoi(argv[2]), 480, SCREEN_MAX_H), atoi(argv[3]) / 25);
+    if (argc == 4) display_set(CLAMP(atoi(argv[1]), 480, 16000), CLAMP(atoi(argv[2]), 480, 12000), atoi(argv[3]) / 25);
     else out(s, "%dx%d at %d%%\n", screen.w, screen.h, gfx_scale * 25);
     return 0;
 }
