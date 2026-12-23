@@ -483,11 +483,6 @@ static int c_app(struct sh *s, int argc, char **argv) { // about, projects, blog
     else app_open(argv[0]);
     return 0;
 }
-static int c_boot(struct sh *s, int argc, char **argv) {
-    (void)s, (void)argc, (void)argv;
-    boot_replay = true;
-    return 0;
-}
 static int c_crash(struct sh *s, int argc, char **argv) {
     (void)s, (void)argc, (void)argv;
     __asm__ volatile("ud2");
@@ -535,7 +530,6 @@ static const struct cmd cmds[] = {
     {"about", c_app, "", "who made this"},
     {"ardudemon", c_app, "", "play ArduDemon"},
     {"blog", c_app, "[SLUG]", "read the blog"},
-    {"boot", c_boot, "", "replay the boot sequence"},
     {"cat", c_cat, "FILE...", "print files"},
     {"cd", c_cd, "[DIR]", "change directory"},
     {"clear", c_clear, "", "clear the screen"},

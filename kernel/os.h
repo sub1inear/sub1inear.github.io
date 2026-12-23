@@ -223,7 +223,6 @@ struct win {
 #define BAR_H 28
 extern Win *wins[24];
 extern int nwins;
-extern bool boot_replay;
 Win *win_new(const char *app, const char *title, int w, int h, void (*draw)(Win *));
 void win_focus(Win *w);
 void wm_task(void *arg);
@@ -269,4 +268,3 @@ void open_reader(const char *dir, const char *title, const char *slug);
 void open_file(struct node *n);
 void open_editor(struct node *n);
 void open_rift(void), open_ardudemon(void), open_dungeon(void), open_search(void), open_monitor(void);
-void boot_sequence(void);

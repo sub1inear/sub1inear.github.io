@@ -61,9 +61,7 @@ async function machine(name, w = 1280, h = 720) {
     writeFileSync(`${shots}/${name}-${label}.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
       chunk("IHDR", head), chunk("IDAT", deflateSync(raw, { level: 3 })), chunk("IEND", Buffer.alloc(0))]));
   };
-  m.ready = async (skip = true) => {
-    await m.until("kernel start", () => m.log.includes("shell:"));
-    if (skip) { await sleep(150); await m.scan(0x39, 0xb9); }
+  m.ready = async () => {
     await m.until("desktop", () => m.sent.includes("ready"));
     await sleep(500);
   };
@@ -102,16 +100,11 @@ async function commands(name, half) {
 }
 
 const scenarios = {
-  async boot() { // the whole animation, unskipped
-    const m = await machine("boot");
-    await m.until("kernel start", () => m.log.includes("shell:"));
+  async boot() {
+    const start = Date.now(), m = await machine("boot");
+    await m.until("desktop", () => m.sent.includes("ready"));
+    console.log(`    desktop after ${Date.now() - start} ms`);
     ok(!m.log.includes("BUG"), "command table is sorted");
-    const start = Date.now();
-    for (let i = 0; !m.sent.includes("ready") && i < 60; i++) { m.shot(String(i).padStart(2, "0")); await sleep(350); }
-    ok(m.sent.includes("ready"), "desktop reached");
-    console.log(`    animation ${(Date.now() - start) / 1000}s`);
-    await sleep(700);
-    m.shot("desktop");
   },
   shell1: () => commands("shell1", 0),
   shell2: () => commands("shell2", 1),
@@ -243,7 +236,7 @@ const scenarios = {
   },
   async phone() {
     const m = await machine("phone", 480, 1040);
-    await m.ready(false);
+    await m.ready();
     m.shot("about");
     m.host("open blog dungeon-generation");
     await sleep(500);

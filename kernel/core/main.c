@@ -22,7 +22,6 @@ void kmain(void) {
     input_init();
     rnd_seed(now_epoch() * 2654435761u ^ rdtsc());
     shell_init();
-    boot_sequence();
     if (back.w > 800) {
         app_open("about");
         wins[0]->x = back.w - wins[0]->w - 28;

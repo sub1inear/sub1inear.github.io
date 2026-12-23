@@ -4,7 +4,6 @@
 
 Win *wins[24]; // bottom to top
 int nwins;
-bool boot_replay;
 static Surf wallpaper;
 static int mx, my, buttons;
 static struct { int x, y, w, h; } dmg[24];
@@ -490,11 +489,6 @@ void wm_task(void *arg) {
     for (;;) {
         struct event e;
         while (event_pop(&e)) handle(&e);
-        if (boot_replay) {
-            boot_replay = false;
-            boot_sequence();
-            damage_all();
-        }
         for (int i = nwins - 1; i >= 0; i--)
             if (wins[i]->closing) win_destroy(i);
         if (now_epoch() / 60 != last_minute) {
