@@ -4,6 +4,7 @@
 
 Win *wins[24]; // bottom to top
 int nwins;
+static struct { int w, h, scale; } mode; // pending display change
 static Surf wallpaper;
 static int mx, my, buttons;
 static struct { int x, y, w, h; } dmg[24];
@@ -212,7 +213,7 @@ static int bar_at(int px, int py) {
 static void draw_bar(void) {
     if (back.y0 >= BAR_H) return;
     fill(&back, 0, 0, back.w, BAR_H - 1, C_BG);
-    fill(&back, 0, BAR_H - 1, back.w, 1, C_RAISED);
+    hline(&back, 0, BAR_H - 1, back.w, C_RAISED);
     fill(&back, 10, 5, 88, 18, C_GREEN);
     text(&back, &F_BOLD, 18, 5, "sub1inear", C_BG);
     int tw = tab_width();
@@ -250,14 +251,7 @@ static void draw_win(Win *w, bool focused) {
     if (!w->maximized) draw_shadow(w);
     u32 bar = focused ? C_RAISED : C_PANEL;
     int r = w->maximized ? 0 : RADIUS;
-    for (int j = 0; j < TITLE_H; j++) {
-        int in = corner_inset(r, j), px = (in + 255) >> 8;
-        fill(&back, fx + px, fy + j, w->w - 2 * px, 1, bar);
-        if (in & 255) {
-            plot_a(&back, fx + px - 1, fy + j, bar, 256 - (in & 255));
-            plot_a(&back, fx + w->w - px, fy + j, bar, 256 - (in & 255));
-        }
-    }
+    fill_tab(&back, fx, fy, w->w, TITLE_H, r, bar);
     int tag = strlen(w->app) * 8 + 12, ty = fy + 5;
     fill(&back, fx + 10, ty, tag, 18, focused ? C_ORANGE : C_EDGE);
     text(&back, &F_BOLD, fx + 16, ty, w->app, focused ? C_BG : C_TEXT);
@@ -277,8 +271,7 @@ static void draw_win(Win *w, bool focused) {
     blit(&back, w->x, w->y, &w->s);
     if (!w->maximized) {
         frame(&back, w->x, w->y - 1, w->w, w->h + 1, C_RAISED);
-        for (int i = 0; i < 3; i++)
-            line(&back, w->x + w->w - 4 - i * 4, w->y + w->h - 3, w->x + w->w - 3, w->y + w->h - 4 - i * 4, C_EDGE);
+        grip(&back, w->x + w->w - 2, w->y + w->h - 2, C_EDGE);
     }
 }
 
@@ -288,7 +281,7 @@ static const char *const cursor_art[] = {
 static void draw_cursor(void) {
     for (int j = 0; j < LEN(cursor_art); j++)
         for (int i = 0; cursor_art[j][i]; i++)
-            if (cursor_art[j][i] != ' ') plot_a(&back, mx + i, my + j, cursor_art[j][i] == 'X' ? 0x0b0c0f : C_WHITE, 255);
+            if (cursor_art[j][i] != ' ') fill(&back, mx + i, my + j, 1, 1, cursor_art[j][i] == 'X' ? 0x0b0c0f : C_WHITE);
 }
 static void compose(void) {
     Win *top = top_win();
@@ -388,8 +381,8 @@ static void on_press(void) {
 }
 static void on_mouse(struct event *e) {
     int ox = mx, oy = my, was = buttons;
-    mx = CLAMP(e->relative ? mx + e->x : e->x, 0, back.w - 1);
-    my = CLAMP(e->relative ? my + e->y : e->y, 0, back.h - 1);
+    mx = CLAMP(e->relative ? mx + e->x : e->x * 4 / gfx_scale, 0, back.w - 1);
+    my = CLAMP(e->relative ? my + e->y : e->y * 4 / gfx_scale, 0, back.h - 1);
     buttons = e->buttons;
     if (mx != ox || my != oy) {
         damage(ox, oy, 12, 18);
@@ -469,13 +462,58 @@ static void embed_sync(void) {
         char msg[64];
         if (!w) snprintf(msg, sizeof msg, "%s close", known[k].id);
         else if (w != top) snprintf(msg, sizeof msg, "%s hide", w->embed);
-        else snprintf(msg, sizeof msg, "%s %d %d %d %d", w->embed, w->x, w->y, w->w, w->embed_h);
+        else { // in real pixels
+            int x = w->x * gfx_scale >> 2, y = w->y * gfx_scale >> 2;
+            snprintf(msg, sizeof msg, "%s %d %d %d %d", w->embed, x, y, ((w->x + w->w) * gfx_scale >> 2) - x,
+                     ((w->y + w->embed_h) * gfx_scale >> 2) - y);
+        }
         if (strcmp(msg, known[k].sent)) {
             strlcpy(known[k].sent, msg, sizeof known[k].sent);
             host_send("embed", msg);
         }
         if (!w) known[k].id = NULL, known[k].sent[0] = 0;
     }
+}
+
+void display_set(int w, int h, int scale) {
+    mode.w = w;
+    mode.h = h;
+    mode.scale = scale;
+}
+// Every surface is rebuilt, and windows are pulled back onto the new screen.
+static void display_apply(void) {
+    int old_w = back.w, old_h = back.h;
+    kfree(wallpaper.px); // first, to leave room for the new ones
+    wallpaper.px = NULL;
+    for (int i = 0; i < nwins; i++) kfree(wins[i]->s.px), wins[i]->s.px = NULL;
+    gfx_mode(mode.w, mode.h, mode.scale);
+    mode.w = 0;
+    wallpaper = surf_new(back.w, back.h);
+    draw_wallpaper(&wallpaper);
+    for (int i = 0; i < nwins; i++) {
+        Win *w = wins[i];
+        int ww = w->w, hh = w->h, max_h = back.h - BAR_H - TITLE_H;
+        if (w->maximized) w->w = back.w, w->h = max_h;
+        else {
+            w->w = MIN(w->w, back.w - 8);
+            w->h = MIN(w->h, max_h - 8);
+            if (w->x + ww / 2 > old_w / 2) w->x += back.w - old_w; // stay near the same side
+            if (w->y + hh / 2 > old_h / 2) w->y += back.h - old_h;
+            w->x = CLAMP(w->x, 4, back.w - w->w - 4);
+            w->y = CLAMP(w->y, BAR_H + TITLE_H, back.h - w->h - 4);
+        }
+        w->minw = MIN(w->minw, w->w);
+        w->minh = MIN(w->minh, w->h);
+        w->s = surf_new(w->w, w->h);
+        w->dirty = true;
+        if (w->resized && (w->w != ww || w->h != hh)) w->resized(w);
+    }
+    drag = D_NONE;
+    drag_win = NULL;
+    mx = MIN(mx, back.w - 1);
+    my = MIN(my, back.h - 1);
+    ndmg = 0;
+    damage_all();
 }
 
 void wm_task(void *arg) {
@@ -489,6 +527,7 @@ void wm_task(void *arg) {
     for (;;) {
         struct event e;
         while (event_pop(&e)) handle(&e);
+        if (mode.w) display_apply();
         for (int i = nwins - 1; i >= 0; i--)
             if (wins[i]->closing) win_destroy(i);
         if (now_epoch() / 60 != last_minute) {

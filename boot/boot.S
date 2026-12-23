@@ -52,9 +52,10 @@ dap_off:  .word 0x7e00
 dap_seg:  .word 0
 dap_lba:  .long 1, 0
 
-# Fields patched from outside. The web page writes want_w/want_h so the
-# desktop matches the browser window; tools/build.py writes kernel_sectors.
-.org 428
+# Fields patched from outside. The web page writes the first three so the
+# desktop matches the browser window, pixel for pixel; tools/build.py writes kernel_sectors.
+.org 426
+want_scale:     .word 0            # quarters: 4 = 100%, 8 = 200%
 want_w:         .word 0
 want_h:         .word 0
 kernel_sectors: .long 0
@@ -168,6 +169,8 @@ next_mode:
     mov %eax, BOOTINFO+20
     movzwl want_h, %eax
     mov %eax, BOOTINFO+24
+    movzwl want_scale, %eax
+    mov %eax, BOOTINFO+28
 
     cli
     lgdt gdt_ptr

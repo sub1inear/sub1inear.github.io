@@ -19,7 +19,9 @@ a { color: #e87932; }
   overflow: hidden; pointer-events: none; }
 #games iframe { position: absolute; border: 0; pointer-events: auto; }
 #games.busy iframe { pointer-events: none; }
-#status { position: fixed; inset: 0; display: grid; place-content: center; gap: 14px; padding: 24px; text-align: center; }
+#status { position: fixed; inset: 0; display: grid; place-content: center; gap: 14px; padding: 24px; text-align: center;
+  animation: appear .2s .7s both; } /* a quick start never shows it */
+@keyframes appear { from { opacity: 0; } }
 #status p { margin: 0 auto; max-width: 46ch; }
 #track { width: min(260px, 70vw); height: 3px; margin: auto; background: #2c2d30; }
 #fill { height: 100%; width: 0; background: #e87932; }
@@ -48,18 +50,27 @@ a { color: #e87932; }
 const $ = id => document.getElementById(id);
 const screen = $("screen"), canvas = screen.querySelector("canvas");
 
-// The OS runs at the shape of this window, within limits the kernel draws well at.
-function pickSize() {
-  let w = Math.min(1440, Math.max(480, innerWidth)), h = w * innerHeight / innerWidth;
-  if (h < 480) { w *= 480 / h; h = 480; }
-  if (h > 1100) { w *= 1100 / h; h = 1100; }
-  return [Math.min(1920, Math.max(320, Math.round(w / 8) * 8)), Math.round(h)];
+// One OS pixel per screen pixel, up to the largest mode the emulated card has.
+// scale is how large the kernel draws its interface, in quarters.
+const MAX_W = 2560, MAX_H = 1600, SCALES = [4, 5, 6, 7, 8];
+function pickMode() {
+  const dpr = Math.max(1, devicePixelRatio || 1);
+  let w = innerWidth * dpr, h = innerHeight * dpr, zoom = dpr;
+  const shrink = Math.min(1, MAX_W / w, MAX_H / h), grow = Math.max(1, 480 / innerWidth, 480 / innerHeight);
+  w *= shrink;
+  h *= shrink;
+  zoom *= shrink / grow; // small windows get a smaller interface, not a cropped one
+  if (zoom < 1) { w /= zoom; h /= zoom; zoom = 1; }
+  const scale = SCALES.reduce((a, b) => Math.abs(b - zoom * 4) < Math.abs(a - zoom * 4) ? b : a);
+  return { w: Math.min(MAX_W, Math.floor(w / 8) * 8), h: Math.min(MAX_H, Math.floor(h)), scale };
 }
-const [W, H] = pickSize();
+let mode = pickMode(), W = mode.w, H = mode.h;
 function fit() {
-  const k = Math.min(innerWidth / W, innerHeight / H);
-  document.documentElement.style.setProperty("--w", W * k + "px");
-  document.documentElement.style.setProperty("--h", H * k + "px");
+  // Exactly native when the size allows it, otherwise the largest that fits.
+  const dpr = devicePixelRatio || 1, k = Math.min(innerWidth / W, innerHeight / H), native = 1 / dpr;
+  const size = k >= native && k < native * 1.02 ? native : k;
+  document.documentElement.style.setProperty("--w", W * size + "px");
+  document.documentElement.style.setProperty("--h", H * size + "px");
 }
 addEventListener("resize", fit);
 fit();
@@ -77,8 +88,9 @@ async function start() {
       ? new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()
       : Promise.reject(new Error("disk image: " + r.status))),
   ]);
-  // The boot sector has two fields for the screen size we want.
+  // The boot sector has fields for the screen we want.
   const sector = new DataView(image);
+  sector.setUint16(426, mode.scale, true);
   sector.setUint16(428, W, true);
   sector.setUint16(430, H, true);
 
@@ -87,8 +99,8 @@ async function start() {
     bios: { url: "vendor/seabios.bin" },
     vga_bios: { url: "vendor/vgabios.bin" },
     hda: { buffer: image },
-    memory_size: 128 << 20,
-    vga_memory_size: 16 << 20,
+    memory_size: 256 << 20,
+    vga_memory_size: 32 << 20,
     screen_container: screen,
     disable_mouse: true,
     disable_speaker: true,
@@ -102,6 +114,7 @@ async function start() {
   emulator.add_listener("emulator-ready", () => { $("message").textContent = "Booting"; $("fill").style.width = "100%"; });
   emulator.add_listener("screen-set-size", ([w, h, bpp]) => {
     if (bpp !== 32) return;
+    if (w === mode.w && h === mode.h) { W = w; H = h; fit(); } // a mode change took effect
     screen.classList.add("on");
     $("status").hidden = true;
     $("keys").hidden = false;
@@ -209,6 +222,19 @@ async function start() {
     e.preventDefault();
   }, { passive: false });
   screen.addEventListener("contextmenu", e => e.preventDefault());
+
+  // Resizing or zooming the page changes the resolution once things settle.
+  let settle = 0;
+  addEventListener("resize", () => {
+    clearTimeout(settle);
+    settle = setTimeout(() => {
+      if (document.activeElement === $("typing")) return; // just a phone keyboard
+      const next = pickMode();
+      if (next.w === mode.w && next.h === mode.h && next.scale === mode.scale) return;
+      mode = next;
+      command(`display ${mode.w} ${mode.h} ${mode.scale * 25}`);
+    }, 200);
+  });
 
   // ---- on-screen keyboards deliver text, not key presses
   const typing = $("typing");

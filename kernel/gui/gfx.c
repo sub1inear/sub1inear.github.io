@@ -1,35 +1,61 @@
 // Software rendering into 32-bit surfaces.
+//
+// Everything above this file works in logical pixels. A surface stores real
+// pixels, gfx_scale / 4 times as many in each direction, and the functions here
+// convert edges on the way in. Text and curves are drawn at full resolution.
 #include "os.h"
 #include "fonts.h"
 
-Font F_TEXT, F_BOLD, F_HEAD, F_LOGO;
+Font F_TEXT, F_BOLD, F_HEAD;
 Surf screen, back;
+int gfx_scale;
 extern const u8 fonts_blob[];
 
-// Bochs/QEMU/v86 adapters accept any size; elsewhere we keep the VBE mode.
+#define PX(v) ((v) * gfx_scale >> 2)
+#define HAIR (gfx_scale >> 2) // thickness of a one-pixel line
+
 static void dispi(u16 reg, u16 v) { outw(0x1ce, reg); outw(0x1cf, v); }
-void gfx_init(void) {
+Surf surf_new(int w, int h) {
+    int pw = (w * gfx_scale + 3) >> 2, ph = (h * gfx_scale + 3) >> 2;
+    return (Surf){kmalloc(pw * ph * 4), w, h, 0, 0, w, h, pw, ph};
+}
+// Bochs/QEMU/v86 adapters accept any size; elsewhere we keep the VBE mode.
+void gfx_mode(int w, int h, int scale) {
     struct bootinfo *b = BOOTINFO;
-    int w = b->width, h = b->height, stride = b->pitch / 4;
+    int stride = b->pitch / 4;
     outw(0x1ce, 0);
-    if ((inw(0x1cf) & 0xfff0) == 0xb0c0 && b->want_w >= 320 && b->want_h >= 320) {
-        w = MIN(b->want_w, 1920u) & ~7;
-        h = MIN(b->want_h, 1200u);
+    if ((inw(0x1cf) & 0xfff0) == 0xb0c0 && w >= 320 && h >= 320) {
+        w = MIN(w, SCREEN_MAX_W) & ~7;
+        h = MIN(h, SCREEN_MAX_H);
         stride = w;
         dispi(4, 0);
         dispi(1, w);
         dispi(2, h);
         dispi(3, 32);
         dispi(4, 0x41);
+    } else {
+        w = b->width;
+        h = b->height;
     }
-    screen = (Surf){(u32 *)b->fb, stride, h, 0, 0, w, h};
-    back = surf_new(w, h);
-    Font *fonts[] = {&F_TEXT, &F_BOLD, &F_HEAD, &F_LOGO};
-    const u32 *p = (const u32 *)fonts_blob;
-    for (int i = 0; i < NFONTS; i++, p += 2 + NGLYPHS) *fonts[i] = (Font){p[0], p[1], p + 2, fonts_blob};
-    klog("video: %dx%dx32 at %08x", w, h, b->fb);
+    int step = 0; // the largest scale we have fonts for that is not above the request
+    while (step + 1 < LEN(font_scales) && font_scales[step + 1] <= scale) step++;
+    gfx_scale = font_scales[step];
+    screen = (Surf){.px = (u32 *)b->fb, .pw = stride, .ph = h};
+    kfree(back.px);
+    back = surf_new((w * 4 + gfx_scale - 1) / gfx_scale, (h * 4 + gfx_scale - 1) / gfx_scale);
+    screen.w = MIN(w, back.pw); // real pixels to copy per row
+    screen.h = MIN(h, back.ph);
+
+    Font *fonts[] = {&F_TEXT, &F_BOLD, &F_HEAD};
+    const u32 *p = (const u32 *)fonts_blob + step * NFONTS * (4 + NGLYPHS);
+    for (int i = 0; i < NFONTS; i++, p += 4 + NGLYPHS) *fonts[i] = (Font){p[0], p[1], p[2], p[3], p + 4, fonts_blob};
 }
-Surf surf_new(int w, int h) { return (Surf){kmalloc(w * h * 4), w, h, 0, 0, w, h}; }
+void gfx_init(void) {
+    struct bootinfo *b = BOOTINFO;
+    gfx_mode(b->want_w, b->want_h, b->want_scale);
+    klog("video: %dx%dx32 at %08x, scale %d%%", screen.w, screen.h, b->fb, gfx_scale * 25);
+}
+
 void clip_reset(Surf *s) { s->x0 = s->y0 = 0; s->x1 = s->w; s->y1 = s->h; }
 void clip_set(Surf *s, int x, int y, int w, int h) {
     s->x0 = CLAMP(x, 0, s->w);
@@ -44,75 +70,92 @@ u32 mix(u32 bg, u32 fg, int a) {
     g += (((fg & 0xff00) - g) * a) >> 8;
     return (rb & 0xff00ff) | (g & 0xff00);
 }
-#define CLIP(s, x, y, w, h)                      \
-    int cx0 = MAX(x, (s)->x0), cy0 = MAX(y, (s)->y0); \
-    int cx1 = MIN((x) + (w), (s)->x1), cy1 = MIN((y) + (h), (s)->y1); \
+
+// ---- real pixels ------------------------------------------------------------
+// The far edges round up, so a surface has no unpainted last row or column.
+static int right(Surf *s, int x) { return x >= s->w ? s->pw : PX(x); }
+static int below(Surf *s, int y) { return y >= s->h ? s->ph : PX(y); }
+// Declares cx0..cy1: the box in real pixels, clipped.
+#define CLIP(s, ax0, ay0, ax1, ay1)                                              \
+    int cx0 = MAX(ax0, PX((s)->x0)), cy0 = MAX(ay0, PX((s)->y0));                \
+    int cx1 = MIN(ax1, right(s, (s)->x1)), cy1 = MIN(ay1, below(s, (s)->y1));    \
     if (cx0 >= cx1 || cy0 >= cy1) return
 
-void fill(Surf *s, int x, int y, int w, int h, u32 c) {
-    CLIP(s, x, y, w, h);
-    for (int j = cy0; j < cy1; j++) fill32(s->px + j * s->w + cx0, c, cx1 - cx0);
+static void raw_fill(Surf *s, int x0, int y0, int x1, int y1, u32 c) {
+    CLIP(s, x0, y0, x1, y1);
+    for (int j = cy0; j < cy1; j++) fill32(s->px + j * s->pw + cx0, c, cx1 - cx0);
 }
+static void raw_plot(Surf *s, int x, int y, u32 c, int a) {
+    CLIP(s, x, y, x + 1, y + 1);
+    u32 *p = s->px + cy0 * s->pw + cx0;
+    *p = mix(*p, c, CLAMP(a, 0, 255));
+}
+static void raw_vspan(Surf *s, int x, float y0, float y1, u32 c, int a) { // antialiased ends
+    float top = PX(s->y0), bottom = below(s, s->y1);
+    int a0 = (int)(MAX(y0, top) * 256), a1 = (int)(MIN(y1, bottom) * 256);
+    for (int y = a0 >> 8; y << 8 < a1; y++)
+        raw_plot(s, x, y, c, (MIN(a1, (y + 1) << 8) - MAX(a0, y << 8)) * a >> 8);
+}
+
+// ---- shapes -------------------------------------------------------------------
+void fill(Surf *s, int x, int y, int w, int h, u32 c) { raw_fill(s, PX(x), PX(y), right(s, x + w), below(s, y + h), c); }
 void fill_a(Surf *s, int x, int y, int w, int h, u32 c, int a) {
     if (a <= 0) return;
-    CLIP(s, x, y, w, h);
+    CLIP(s, PX(x), PX(y), right(s, x + w), below(s, y + h));
     for (int j = cy0; j < cy1; j++)
-        for (u32 *p = s->px + j * s->w + cx0, *e = p + cx1 - cx0; p < e; p++) *p = mix(*p, c, a);
+        for (u32 *p = s->px + j * s->pw + cx0, *e = p + cx1 - cx0; p < e; p++) *p = mix(*p, c, a);
 }
+void hline(Surf *s, int x, int y, int w, u32 c) { raw_fill(s, PX(x), PX(y), right(s, x + w), PX(y) + HAIR, c); }
+void vline(Surf *s, int x, int y, int h, u32 c) { raw_fill(s, PX(x), PX(y), PX(x) + HAIR, below(s, y + h), c); }
 void frame(Surf *s, int x, int y, int w, int h, u32 c) {
-    fill(s, x, y, w, 1, c);
-    fill(s, x, y + h - 1, w, 1, c);
-    fill(s, x, y, 1, h, c);
-    fill(s, x + w - 1, y, 1, h, c);
+    int x0 = PX(x), y0 = PX(y), x1 = right(s, x + w), y1 = below(s, y + h);
+    raw_fill(s, x0, y0, x1, y0 + HAIR, c);
+    raw_fill(s, x0, y1 - HAIR, x1, y1, c);
+    raw_fill(s, x0, y0, x0 + HAIR, y1, c);
+    raw_fill(s, x1 - HAIR, y0, x1, y1, c);
 }
-void plot_a(Surf *s, int x, int y, u32 c, int a) {
-    if (x < s->x0 || x >= s->x1 || y < s->y0 || y >= s->y1 || a <= 0) return;
-    u32 *p = s->px + y * s->w + x;
-    *p = mix(*p, c, MIN(a, 255));
-}
-int corner_inset(int r, int row) {
+static int corner_inset(int r, int row) { // 24.8 fixed point
     if (row >= r) return 0;
     int dy = 2 * (r - row) - 1; // half pixels from the arc centre
     return 256 * r - isqrt((4 * r * r - dy * dy) << 14);
 }
-void fill_round(Surf *s, int x, int y, int w, int h, int r, u32 c) {
-    for (int j = 0; j < h; j++) {
-        int in = corner_inset(r, MIN(j, h - 1 - j)), px = (in + 255) >> 8;
-        fill(s, x + px, y + j, w - 2 * px, 1, c);
+static void rounded(Surf *s, int x, int y, int w, int h, int r, u32 c, bool bottom) {
+    int x0 = PX(x), y0 = PX(y), x1 = right(s, x + w), y1 = below(s, y + h);
+    r = PX(r);
+    for (int j = y0; j < y1; j++) {
+        int in = corner_inset(r, bottom ? MIN(j - y0, y1 - 1 - j) : j - y0), px = (in + 255) >> 8;
+        raw_fill(s, x0 + px, j, x1 - px, j + 1, c);
         if (in & 255) {
-            plot_a(s, x + px - 1, y + j, c, 256 - (in & 255));
-            plot_a(s, x + w - px, y + j, c, 256 - (in & 255));
+            raw_plot(s, x0 + px - 1, j, c, 256 - (in & 255));
+            raw_plot(s, x1 - px, j, c, 256 - (in & 255));
         }
     }
 }
+void fill_round(Surf *s, int x, int y, int w, int h, int r, u32 c) { rounded(s, x, y, w, h, r, c, true); }
+void fill_tab(Surf *s, int x, int y, int w, int h, int r, u32 c) { rounded(s, x, y, w, h, r, c, false); }
 void blit(Surf *d, int x, int y, Surf *s) {
-    CLIP(d, x, y, s->w, s->h);
+    int ox = PX(x), oy = PX(y);
+    CLIP(d, ox, oy, MIN(right(d, x + s->w), ox + s->pw), MIN(below(d, y + s->h), oy + s->ph));
     for (int j = cy0; j < cy1; j++)
-        copy32(d->px + j * d->w + cx0, s->px + (j - y) * s->w + cx0 - x, cx1 - cx0);
+        copy32(d->px + j * d->pw + cx0, s->px + (j - oy) * s->pw + cx0 - ox, cx1 - cx0);
 }
-void vspan(Surf *s, int x, float y0, float y1, u32 c, int a) {
-    if (x < s->x0 || x >= s->x1 || y1 <= s->y0 || y0 >= s->y1) return;
-    y0 = MAX(y0, (float)s->y0);
-    y1 = MIN(y1, (float)s->y1);
-    int a0 = (int)(y0 * 256), a1 = (int)(y1 * 256);
-    for (int y = a0 >> 8; y << 8 < a1; y++) {
-        int cover = MIN(a1, (y + 1) << 8) - MAX(a0, y << 8);
-        plot_a(s, x, y, c, cover * a >> 8);
-    }
+void grip(Surf *s, int x, int y, u32 c) { // three diagonals ending at the corner (x, y)
+    int cx = PX(x) - 1, cy = PX(y) - 1;
+    for (int i = 1; i <= 3; i++)
+        for (int k = 0; k <= PX(4 * i); k++) raw_plot(s, cx - k, cy - PX(4 * i) + k, c, 255);
 }
-void line(Surf *s, int x0, int y0, int x1, int y1, u32 c) {
-    int dx = x1 > x0 ? x1 - x0 : x0 - x1, dy = y1 > y0 ? y0 - y1 : y1 - y0;
-    int sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, err = dx + dy;
-    for (;;) {
-        plot_a(s, x0, y0, c, 255);
-        if (x0 == x1 && y0 == y1) return;
-        int e2 = 2 * err;
-        if (e2 >= dy) err += dy, x0 += sx;
-        if (e2 <= dx) err += dx, y0 += sy;
+// Plots f over 0..1; both axes run from the bottom left of the box.
+void graph(Surf *s, int x, int y, int w, int h, float (*f)(float), int thick, u32 c, int a) {
+    int x0 = PX(x), pw = PX(x + w) - x0;
+    float base = PX(y + h), ph = PX(h), half = thick * gfx_scale / 8.0f, prev = base - f(0) * ph;
+    for (int i = 0; i < pw; i++) {
+        float v = base - f((float)(i + 1) / pw) * ph;
+        raw_vspan(s, x0 + i, MIN(v, prev) - half, MAX(v, prev) + half, c, a);
+        prev = v;
     }
 }
 
-// ---- text ---------------------------------------------------------------
+// ---- text ---------------------------------------------------------------------
 int utf8_glyph(const char **p) {
     u8 c = *(*p)++;
     if (c < 0x80) return c >= 32 && c < 127 ? c - 32 : 0;
@@ -128,25 +171,21 @@ int text_cols(const char *s) {
     for (; *s; s++) n += (*s & 0xc0) != 0x80;
     return n;
 }
-static void glyph_a(Surf *s, Font *f, int x, int y, int g, u32 c, int alpha) {
-    if (!g || !f->offs[g]) return;
-    CLIP(s, x, y, f->w, f->h);
-    int stride = (f->w + 1) / 2;
-    const u8 *bits = f->bits + f->offs[g] + (cy0 - y) * stride;
+void draw_glyph(Surf *s, Font *f, int x, int y, int g, u32 c) {
+    if (!g) return;
+    int ox = PX(x), oy = PX(y), stride = (f->pw + 1) / 2;
+    CLIP(s, ox, oy, ox + f->pw, oy + f->ph);
+    const u8 *bits = f->bits + f->offs[g] + (cy0 - oy) * stride;
     for (int j = cy0; j < cy1; j++, bits += stride) {
-        u32 *row = s->px + j * s->w;
+        u32 *row = s->px + j * s->pw;
         for (int i = cx0; i < cx1; i++) {
-            int k = i - x, v = bits[k >> 1] >> ((k & 1) * 4) & 15;
-            if (v) row[i] = v == 15 && alpha == 255 ? c : mix(row[i], c, v * 17 * alpha / 255);
+            int k = i - ox, v = bits[k >> 1] >> ((k & 1) * 4) & 15;
+            if (v) row[i] = v == 15 ? c : mix(row[i], c, v * 17);
         }
     }
 }
-void draw_glyph(Surf *s, Font *f, int x, int y, int g, u32 c) { glyph_a(s, f, x, y, g, c, 255); }
-void text_a(Surf *s, Font *f, int x, int y, const char *str, u32 c, int a) {
-    for (; *str; x += f->w) glyph_a(s, f, x, y, utf8_glyph(&str), c, a);
-}
 int text(Surf *s, Font *f, int x, int y, const char *str, u32 c) {
-    for (; *str; x += f->w) glyph_a(s, f, x, y, utf8_glyph(&str), c, 255);
+    for (; *str; x += f->w) draw_glyph(s, f, x, y, utf8_glyph(&str), c);
     return x;
 }
 int textf(Surf *s, Font *f, int x, int y, u32 c, const char *fmt, ...) {
@@ -158,49 +197,83 @@ int textf(Surf *s, Font *f, int x, int y, u32 c, const char *fmt, ...) {
     return text(s, f, x, y, b, c);
 }
 void flush(int x, int y, int w, int h) {
-    CLIP(&back, x, y, w, h);
+    CLIP(&back, PX(x), PX(y), MIN(right(&back, x + w), screen.w), MIN(below(&back, y + h), screen.h));
     for (int j = cy0; j < cy1; j++)
-        copy32(screen.px + j * screen.w + cx0, back.px + j * back.w + cx0, cx1 - cx0);
+        copy32(screen.px + j * screen.pw + cx0, back.px + j * back.pw + cx0, cx1 - cx0);
 }
 
-// ---- images -----------------------------------------------------------------
+// ---- images ---------------------------------------------------------------------
 struct image *image_find(const char *name) {
     struct node *dir = fs_find(NULL, "/usr/share/img"), *n = dir ? fs_child(dir, name) : NULL;
     return n ? (struct image *)n->data : NULL;
 }
-void draw_image(Surf *s, struct image *im, int x, int y, int f, int scale) {
+// Filters a picture to its exact size in real pixels.
+static void resample(struct image *im, u32 *out, int pw, int ph) {
     const u8 *data = (const u8 *)(im->pal + im->colors);
-    int stride = im->bpp == 1 ? (im->w + 7) / 8 : im->w;
-    data += f % im->frames * stride * im->h;
-    CLIP(s, x, y, im->w * scale, im->h * scale);
-    for (int j = cy0; j < cy1; j++) {
-        const u8 *src = data + (j - y) / scale * stride;
-        u32 *row = s->px + j * s->w;
-        for (int i = cx0; i < cx1; i++) {
-            int k = (i - x) / scale;
-            row[i] = im->pal[im->bpp == 1 ? src[k >> 3] >> (7 - (k & 7)) & 1 : src[k]];
+    int fx = (im->w << 8) / pw, fy = (im->h << 8) / ph; // 24.8 source step
+    for (int j = 0; j < ph; j++) {
+        int v = MAX(0, j * fy + fy / 2 - 128), v0 = MIN(v >> 8, im->h - 1), v1 = MIN(v0 + 1, im->h - 1);
+        const u8 *a = data + v0 * im->w, *b = data + v1 * im->w;
+        for (int i = 0; i < pw; i++) {
+            int u = MAX(0, i * fx + fx / 2 - 128), u0 = MIN(u >> 8, im->w - 1), u1 = MIN(u0 + 1, im->w - 1);
+            u32 top = mix(im->pal[a[u0]], im->pal[a[u1]], u & 255), low = mix(im->pal[b[u0]], im->pal[b[u1]], u & 255);
+            *out++ = mix(top, low, v & 255);
         }
     }
 }
+// Pixel art keeps hard edges. Pictures are filtered once and the result kept,
+// since scrolling draws them again and again.
+void draw_image(Surf *s, struct image *im, int x, int y, int w, int h, int f) {
+    static struct { struct image *im; int pw, ph; u32 used, *px; } cache[3];
+    static u32 clock;
+    int ox = PX(x), oy = PX(y), pw = w * gfx_scale >> 2, ph = h * gfx_scale >> 2;
+    CLIP(s, ox, oy, ox + pw, oy + ph);
+    if (im->bpp == 1) {
+        int stride = (im->w + 7) / 8;
+        const u8 *data = (const u8 *)(im->pal + im->colors) + f % im->frames * stride * im->h;
+        for (int j = cy0; j < cy1; j++) {
+            const u8 *src = data + (j - oy) * im->h / ph * stride;
+            u32 *row = s->px + j * s->pw;
+            for (int i = cx0; i < cx1; i++) {
+                int k = (i - ox) * im->w / pw;
+                row[i] = im->pal[src[k >> 3] >> (7 - (k & 7)) & 1];
+            }
+        }
+        return;
+    }
+    int hit = -1, oldest = 0;
+    for (int i = 0; i < LEN(cache); i++) {
+        if (cache[i].im == im && cache[i].pw == pw && cache[i].ph == ph) hit = i;
+        if (cache[i].used < cache[oldest].used) oldest = i;
+    }
+    if (hit < 0) {
+        hit = oldest;
+        kfree(cache[hit].px);
+        cache[hit].im = im;
+        cache[hit].pw = pw;
+        cache[hit].ph = ph;
+        cache[hit].px = kmalloc(pw * ph * 4);
+        resample(im, cache[hit].px, pw, ph);
+    }
+    cache[hit].used = ++clock;
+    for (int j = cy0; j < cy1; j++)
+        copy32(s->px + j * s->pw + cx0, cache[hit].px + (j - oy) * pw + cx0 - ox, cx1 - cx0);
+}
 
-// ---- wallpaper: O(log n), drawn to scale --------------------------------------
+// ---- wallpaper: O(log n), drawn to scale -------------------------------------------
 float curve_log(float t) { return t <= 0 ? 0 : log2f_(1 + t * 63) / 6; }
 void draw_wallpaper(Surf *s) {
-    int w = s->w, h = s->h, step = MAX(w / 16, 48);
+    int w = s->w, h = s->h, step = MAX(w / 16, 48), top = h * 44 / 100, span = h / 2;
     fill(s, 0, 0, w, h, 0x141415);
-    for (int x = step; x < w; x += step) fill(s, x, 0, 1, h, 0x1a1a1c);
-    for (int y = h - step; y > 0; y -= step) fill(s, 0, y, w, 1, 0x1a1a1c);
-    float base = h * 0.94f, span = h * 0.5f, prev = base;
-    for (int x = 0; x < w; x++) {
-        float y = base - curve_log((float)(x + 1) / w) * span;
-        // a warm wash below the curve that fades out with depth
-        for (int j = (int)y; j < h; j++) {
-            int a = 42 - (int)((j - y) * 42 / (h * 0.42f));
-            if (a <= 0) break;
-            plot_a(s, x, j, C_RUST, a);
-        }
-        vspan(s, x, MIN(y, prev) - 4, MAX(y, prev) + 5, C_RUST, 60);
-        vspan(s, x, MIN(y, prev) - 1, MAX(y, prev) + 1.5f, C_ORANGE, 255);
-        prev = y;
+    for (int x = step; x < w; x += step) vline(s, x, 0, h, 0x1a1a1c);
+    for (int y = h - step; y > 0; y -= step) hline(s, 0, y, w, 0x1a1a1c);
+    // A warm wash below the curve that fades out with depth.
+    int depth = PX(h * 42 / 100), base = PX(top + span);
+    for (int x = 0; x < s->pw; x++) {
+        int y = base - (int)(curve_log((float)(x + 1) / s->pw) * PX(span));
+        u32 *p = s->px + y * s->pw + x;
+        for (int j = 0; j < depth && y + j < s->ph; j++, p += s->pw) *p = mix(*p, C_RUST, 42 - j * 42 / depth);
     }
+    graph(s, 0, top, w + 1, span, curve_log, 9, C_RUST, 60);
+    graph(s, 0, top, w + 1, span, curve_log, 2, C_ORANGE, 255);
 }

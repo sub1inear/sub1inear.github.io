@@ -20,7 +20,7 @@ async function machine(name, w = 1280, h = 720) {
   const vm = new V86({
     wasm_path: at("web/vendor/v86.wasm"), bios: { buffer: buffer("web/vendor/seabios.bin") },
     vga_bios: { buffer: buffer("web/vendor/vgabios.bin") }, hda: { buffer: image },
-    memory_size: 128 << 20, vga_memory_size: 16 << 20, disable_mouse: true, disable_speaker: true,
+    memory_size: 256 << 20, vga_memory_size: 32 << 20, disable_mouse: true, disable_speaker: true,
     fastboot: true, autostart: true,
   });
   const m = { vm, log: "", sent: [], t0: Date.now() };
@@ -61,6 +61,7 @@ async function machine(name, w = 1280, h = 720) {
     writeFileSync(`${shots}/${name}-${label}.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
       chunk("IHDR", head), chunk("IDAT", deflateSync(raw, { level: 3 })), chunk("IEND", Buffer.alloc(0))]));
   };
+  m.size = (nw, nh) => { w = nw; h = nh; };
   m.ready = async () => {
     await m.until("desktop", () => m.sent.includes("ready"));
     await sleep(500);
@@ -100,11 +101,25 @@ async function commands(name, half) {
 }
 
 const scenarios = {
-  async boot() {
+  async boot() { // straight to the desktop, then live display changes
     const start = Date.now(), m = await machine("boot");
     await m.until("desktop", () => m.sent.includes("ready"));
     console.log(`    desktop after ${Date.now() - start} ms`);
     ok(!m.log.includes("BUG"), "command table is sorted");
+    m.host("open rift"); // embedded content follows in real pixels
+    for (const [w, h, scale] of [[2560, 1440, 200], [1920, 1080, 125], [1600, 900, 150], [480, 1000, 100], [2560, 1600, 175], [1280, 720, 100]]) {
+      m.host(`display ${w} ${h} ${scale}`);
+      const want = `${w}x${h} at ${scale}%`, asked = Date.now();
+      while (!m.sent.some(s => s.startsWith("file") && s.includes(want))) { // applied by another task
+        ok(Date.now() - asked < 10000, `display did not change to ${want}`);
+        m.host("display > /tmp/d; host /tmp/d");
+        await sleep(100);
+      }
+      await sleep(200); // let it draw
+      m.size(w, h);
+      m.shot(`${w}x${h}-${scale}`);
+    }
+    ok(!m.log.includes("panic"), "no panic");
   },
   shell1: () => commands("shell1", 0),
   shell2: () => commands("shell2", 1),

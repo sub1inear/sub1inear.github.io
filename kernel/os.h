@@ -51,7 +51,7 @@ u32 mem_total(void), mem_used(void);
 
 // ---------------------------------------------------------------- core/cpu.c
 struct bootinfo {
-    u32 mmap_count, width, height, pitch, fb, want_w, want_h;
+    u32 mmap_count, width, height, pitch, fb, want_w, want_h, want_scale;
 };
 #define BOOTINFO ((struct bootinfo *)0x5000)
 
@@ -144,11 +144,15 @@ void fs_path(struct node *n, char *buf, int cap);
 // ---------------------------------------------------------------- gui/gfx.c
 typedef struct {
     u32 *px;
-    int w, h, x0, y0, x1, y1; // clip rectangle, exclusive
+    int w, h, x0, y0, x1, y1; // logical size and clip rectangle, exclusive
+    int pw, ph;               // real pixels
 } Surf;
-typedef struct { int w, h; const u32 *offs; const u8 *bits; } Font;
-extern Font F_TEXT, F_BOLD, F_HEAD, F_LOGO;
+typedef struct { int w, h, pw, ph; const u32 *offs; const u8 *bits; } Font;
+extern Font F_TEXT, F_BOLD, F_HEAD;
 extern Surf screen, back;
+#define SCREEN_MAX_W 2560 // also in web/index.html
+#define SCREEN_MAX_H 1600
+extern int gfx_scale; // real pixels per four logical ones
 
 #define C_BG 0x171717
 #define C_PANEL 0x1f2023
@@ -165,6 +169,7 @@ extern Surf screen, back;
 #define C_RED 0xd95f4b
 
 void gfx_init(void);
+void gfx_mode(int w, int h, int scale);
 Surf surf_new(int w, int h);
 void clip_set(Surf *s, int x, int y, int w, int h);
 void clip_reset(Surf *s);
@@ -173,25 +178,24 @@ void fill(Surf *s, int x, int y, int w, int h, u32 c);
 void fill_a(Surf *s, int x, int y, int w, int h, u32 c, int a);
 void frame(Surf *s, int x, int y, int w, int h, u32 c);
 void fill_round(Surf *s, int x, int y, int w, int h, int r, u32 c);
-int corner_inset(int r, int row); // 24.8 fixed point
+void fill_tab(Surf *s, int x, int y, int w, int h, int r, u32 c); // rounded on top only
 void blit(Surf *d, int x, int y, Surf *s);
-void plot_a(Surf *s, int x, int y, u32 c, int a);
-void vspan(Surf *s, int x, float y0, float y1, u32 c, int a); // antialiased ends
-void line(Surf *s, int x0, int y0, int x1, int y1, u32 c);
+void hline(Surf *s, int x, int y, int w, u32 c), vline(Surf *s, int x, int y, int h, u32 c);
+void grip(Surf *s, int x, int y, u32 c);
+void graph(Surf *s, int x, int y, int w, int h, float (*f)(float), int thick, u32 c, int a);
 int utf8_glyph(const char **p);
 int text_cols(const char *s);
 void draw_glyph(Surf *s, Font *f, int x, int y, int g, u32 c);
 int text(Surf *s, Font *f, int x, int y, const char *str, u32 c); // returns end x
 int textf(Surf *s, Font *f, int x, int y, u32 c, const char *fmt, ...) __attribute__((format(printf, 6, 7)));
-void text_a(Surf *s, Font *f, int x, int y, const char *str, u32 c, int a);
 void flush(int x, int y, int w, int h); // back -> screen
 
 struct image {
-    u16 w, h, frames, delay, bpp, colors;
+    u16 w, h, frames, delay, bpp, colors, show_w, show_h; // show: natural logical size
     u32 pal[];
 };
 struct image *image_find(const char *name);
-void draw_image(Surf *s, struct image *im, int x, int y, int frame, int scale);
+void draw_image(Surf *s, struct image *im, int x, int y, int w, int h, int frame);
 void draw_wallpaper(Surf *s);
 float curve_log(float t); // the logo curve, 0..1 -> 0..1
 
@@ -223,6 +227,7 @@ struct win {
 #define BAR_H 28
 extern Win *wins[24];
 extern int nwins;
+void display_set(int w, int h, int scale); // takes effect in the wm task
 Win *win_new(const char *app, const char *title, int w, int h, void (*draw)(Win *));
 void win_focus(Win *w);
 void wm_task(void *arg);

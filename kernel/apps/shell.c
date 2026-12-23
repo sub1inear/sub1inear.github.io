@@ -433,7 +433,7 @@ static int c_fetch(struct sh *s, int argc, char **argv) {
     ROW(3, "os", OS_NAME " " OS_VERSION " (ring 0)");
     ROW(4, "cpu", "%s @ %u MHz", cpu_vendor(), cpu_mhz);
     ROW(5, "memory", "%u / %u MiB", mem_used() >> 20, mem_total() >> 20);
-    ROW(6, "display", "%dx%d, software rendered", back.w, back.h);
+    ROW(6, "display", "%dx%d at %d%%", screen.w, screen.h, gfx_scale * 25);
     ROW(7, "uptime", "%dm %02ds", up / 60, up % 60);
     ROW(8, "speed", "%sO(log n)%s", COL(s, "32"), COL(s, "0"));
     if (s->t && s->t->cols < 68) { // no room for the chart
@@ -481,6 +481,11 @@ static int c_app(struct sh *s, int argc, char **argv) { // about, projects, blog
     (void)s;
     if (!strcmp(argv[0], "blog") && argc > 1) open_reader(HOME "/blog", "blog", argv[1]);
     else app_open(argv[0]);
+    return 0;
+}
+static int c_display(struct sh *s, int argc, char **argv) {
+    if (argc == 4) display_set(CLAMP(atoi(argv[1]), 480, SCREEN_MAX_W), CLAMP(atoi(argv[2]), 480, SCREEN_MAX_H), atoi(argv[3]) / 25);
+    else out(s, "%dx%d at %d%%\n", screen.w, screen.h, gfx_scale * 25);
     return 0;
 }
 static int c_crash(struct sh *s, int argc, char **argv) {
@@ -536,6 +541,7 @@ static const struct cmd cmds[] = {
     {"cp", c_cp, "FROM TO", "copy a file"},
     {"crash", c_crash, "", "see the panic screen"},
     {"date", c_date, "", "date and time"},
+    {"display", c_display, "[W H PERCENT]", "screen size and scale"},
     {"dmesg", c_dmesg, "", "kernel log"},
     {"dungeon", c_app, "", "ArduDemon level generator"},
     {"echo", c_echo, "TEXT...", "print text"},

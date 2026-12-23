@@ -8,6 +8,9 @@ static void race_start(struct race *r) {
     int n = 1 << r->bits;
     *r = (struct race){.bits = r->bits, .target = rnd_range(n / 4, n), .hi = n, .mid = -1, .next = ticks_ms + 400, .last = ticks_ms};
 }
+static float square(float t) { return MIN(32 * t * t, 2.0f); } // n = 1..32 on both axes
+static float linear(float t) { return t; }
+static float logarithm(float t) { return log2f_(1 + 31 * t) / 32; }
 static void race_draw(Win *w) {
     struct race *r = w->data;
     Surf *s = &w->s;
@@ -52,19 +55,12 @@ static void race_draw(Win *w) {
     y += 46;
     int gh = w->h - y - 36;
     if (gh < 50) return;
-    fill(s, x, y, 1, gh, C_EDGE);
-    fill(s, x, y + gh, cw, 1, C_EDGE);
-    float p[3] = {0};
-    static const u32 col[] = {C_RED, C_BLUE, C_GREEN};
+    vline(s, x, y, gh, C_EDGE);
+    hline(s, x, y + gh, cw, C_EDGE);
     clip_set(s, x, y, cw, gh);
-    for (int i = 0; i < cw; i++) {
-        float t = (float)(i + 1) / cw, q[3] = {32 * t * t, t, log2f_(1 + 31 * t) / 32};
-        for (int c = 0; c < 3; c++) {
-            float a = y + gh - p[c] * gh, b = y + gh - q[c] * gh;
-            vspan(s, x + i, b - 1, a + 1, col[c], 255);
-            p[c] = q[c];
-        }
-    }
+    graph(s, x, y, cw, gh, square, 2, C_RED, 255);
+    graph(s, x, y, cw, gh, linear, 2, C_BLUE, 255);
+    graph(s, x, y, cw, gh, logarithm, 2, C_GREEN, 255);
     clip_reset(s);
     int lx = text(s, &F_TEXT, x, y + gh + 8, "O(n²)", C_RED);
     lx = text(s, &F_TEXT, lx + 20, y + gh + 8, "O(n)", C_BLUE);

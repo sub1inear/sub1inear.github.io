@@ -24,38 +24,41 @@ def git(*args):
 ASCII = "".join(map(chr, range(32, 127)))
 # Order matters: glyph numbers continue after ASCII. Mirrored in fonts.h.
 EXTRA = "²√→←↑↓✓✗•·–—‘’“”…█▌░▒▓─│┌┐└┘├┤┬┴┼▲▼●○×≤≥∞□≈"
-FONTS = [("TEXT", "Regular", 8, 18, 13.34, ASCII + EXTRA), ("BOLD", "Bold", 8, 18, 13.34, ASCII + EXTRA),
-         ("HEAD", "Bold", 12, 26, 20, ASCII + EXTRA), ("LOGO", "Bold", 42, 80, 70, "sub1inear")]
+FONTS = [("Regular", 8, 18, 13.34), ("Bold", 8, 18, 13.34), ("Bold", 12, 26, 20)]  # text, bold, heading
+SCALES = [4, 5, 6, 7, 8]  # quarters: 100% to 200%, also in web/index.html
 
 def build_fonts():
-    """Blob: per font, u32 w, h, offset per glyph (0 = missing); then 4-bit coverage."""
+    """Blob: per scale and font, u32 w, h, real w, real h, offset per glyph; then 4-bit coverage."""
     glyphs = ASCII + EXTRA
-    head_size = len(FONTS) * (2 + len(glyphs)) * 4
-    head, bits = b"", b""
-    for _, weight, w, h, size, chars in FONTS:
-        font = ImageFont.truetype(str(ROOT / f"tools/font/JetBrainsMono-{weight}.ttf"), size)
-        ascent, descent = font.getmetrics()
-        head += struct.pack("<II", w, h)
-        for ch in glyphs:
-            if ch not in chars:
-                head += struct.pack("<I", 0)
-                continue
-            im = Image.new("L", (w, h))
-            ImageDraw.Draw(im).text((0, (h - ascent - descent) // 2), ch, 255, font=font)
-            px = [(p + 8) // 17 for p in im.tobytes()]
-            head += struct.pack("<I", head_size + len(bits))
-            for y in range(h):
-                row = px[y * w:(y + 1) * w] + [0]
-                bits += bytes(row[x] | row[x + 1] << 4 for x in range(0, w, 2))
+    head_size = len(SCALES) * len(FONTS) * (4 + len(glyphs)) * 4
+    head, bits, seen = b"", bytearray(), {}
+    for scale in SCALES:
+        for weight, w, h, size in FONTS:
+            pw, ph = w * scale // 4, -(-h * scale // 4)
+            font = ImageFont.truetype(str(ROOT / f"tools/font/JetBrainsMono-{weight}.ttf"), size * scale / 4)
+            ascent, descent = font.getmetrics()
+            head += struct.pack("<4I", w, h, pw, ph)
+            for ch in glyphs:
+                im = Image.new("L", (pw, ph))
+                ImageDraw.Draw(im).text((0, (ph - ascent - descent) // 2), ch, 255, font=font)
+                px = [(p + 8) // 17 for p in im.tobytes()]
+                rows = [px[y * pw:(y + 1) * pw] + [0] for y in range(ph)]
+                data = bytes(row[x] | row[x + 1] << 4 for row in rows for x in range(0, pw, 2))
+                if data not in seen:
+                    seen[data] = head_size + len(bits)
+                    bits += data
+                head += struct.pack("<I", seen[data])
     assert len(head) == head_size
     (OUT / "fonts.bin").write_bytes(head + bits)
     codes = ", ".join(hex(ord(c)) for c in EXTRA)
     (OUT / "fonts.h").write_text(f"#define NGLYPHS {len(glyphs)}\n#define NFONTS {len(FONTS)}\n"
-                                 f"static const unsigned short extra_glyphs[] = {{{codes}}};\n")
+                                 f"static const unsigned short extra_glyphs[] = {{{codes}}};\n"
+                                 f"static const unsigned char font_scales[] = {{{', '.join(map(str, SCALES))}}};\n")
 
 # ---- images -------------------------------------------------------------------
-def convert_image(path, max_w=440, max_h=440, max_frames=110):
-    """Header u16 w,h,frames,delay_ms,bpp,colors; u32 palette[]; pixels."""
+def convert_image(path, show=440, max_frames=110):
+    """Header u16 w,h,frames,delay_ms,bpp,colors,show_w,show_h; u32 palette[]; pixels.
+    Pictures keep up to twice the pixels they are shown at, for sharp screens."""
     im = Image.open(path)
     n = getattr(im, "n_frames", 1)
     if n > 1:  # Arduboy captures: two colours, 1 bit per pixel
@@ -66,11 +69,13 @@ def convert_image(path, max_w=440, max_h=440, max_frames=110):
         for i in picks:
             im.seek(i)
             frames += im.convert("L").point(lambda p: 255 * (p > 127)).convert("1").tobytes()
-        return struct.pack("<6H2I", *im.size, len(picks), delay, 1, 2, 0x0b0c0f, 0xf5f5f5) + frames
+        return struct.pack("<8H2I", *im.size, len(picks), delay, 1, 2, *im.size, 0x0b0c0f, 0xf5f5f5) + frames
     if im.mode == "RGBA":
         im = Image.alpha_composite(Image.new("RGBA", im.size, "white"), im)
     im = im.convert("RGB")
-    im.thumbnail((max_w, max_h), Image.LANCZOS)
+    im.thumbnail((show * 2, show * 2), Image.LANCZOS)
+    fit = min(1, show / max(im.size))
+    shown = [round(v * fit) for v in im.size]
     gray = path.suffix == ".png"
     if gray:  # diagrams: invert so they suit a dark page
         im = ImageOps.invert(im.convert("L")).point(lambda p: 0x1f + p * 0xc8 // 255).convert("RGB")
@@ -78,7 +83,7 @@ def convert_image(path, max_w=440, max_h=440, max_frames=110):
     pal = im.getpalette()
     k = len(pal) // 3
     colors = [pal[i * 3] << 16 | pal[i * 3 + 1] << 8 | pal[i * 3 + 2] for i in range(k)]
-    return struct.pack("<6H", *im.size, 1, 0, 8, k) + struct.pack(f"<{k}I", *colors) + im.tobytes()
+    return struct.pack("<8H", *im.size, 1, 0, 8, k, *shown) + struct.pack(f"<{k}I", *colors) + im.tobytes()
 
 # ---- posts ----------------------------------------------------------------------
 IMG = re.compile(r'<img src="[^"]*/([\w-]+)\.\w+"(?: alt="([^"]*)")?[^>]*>')

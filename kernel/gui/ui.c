@@ -232,10 +232,15 @@ int ui_markdown(Win *w, const char *p, int x, int y, int width) {
             copy_until(alt, sizeof alt, *bar == '|' ? bar + 1 : "", "\n");
             struct image *im = image_find(name);
             if (im) {
-                int scale = im->bpp == 1 ? CLAMP(width / im->w, 1, im->w < 64 ? 4 : 3) : 1;
-                int h = im->h * scale;
+                int iw = im->show_w, h = im->show_h;
+                if (im->bpp == 1) { // pixel art: whole multiples only
+                    int scale = CLAMP(width / im->w, 1, im->w < 64 ? 4 : 3);
+                    iw = im->w * scale;
+                    h = im->h * scale;
+                } else if (iw > width)
+                    h = h * width / iw, iw = width;
                 if (k.y + h > w->s.y0 && k.y < w->s.y1) {
-                    draw_image(&w->s, im, x, k.y + 4, im->delay ? ticks_ms / im->delay : 0, scale);
+                    draw_image(&w->s, im, x, k.y + 4, iw, h, im->delay ? ticks_ms / im->delay : 0);
                     if (im->delay) w->anim_ms = im->delay;
                 }
                 k.y += h + 10;
@@ -277,7 +282,7 @@ int ui_markdown(Win *w, const char *p, int x, int y, int width) {
         } else if (starts(p, "### ")) {
             p = paragraph(&k, p + 4, S_BOLD);
         } else if (starts(p, "---")) {
-            fill(&w->s, x, k.y + 8, width, 1, C_RAISED);
+            hline(&w->s, x, k.y + 8, width, C_RAISED);
             k.y += 18;
             p = next_line(p);
         } else if (starts(p, "@ ")) {
