@@ -52,7 +52,7 @@ const screen = $("screen"), canvas = screen.querySelector("canvas");
 
 // One OS pixel per screen pixel, up to the largest mode the emulated card has.
 // scale is how large the kernel draws its interface, in quarters.
-const MAX_W = 2560, MAX_H = 1600, SCALES = [4, 5, 6, 7, 8];
+const MAX_W = 3840, MAX_H = 2880, SCALES = [4, 5, 6, 7, 8, 10, 12];
 function pickMode() {
   const dpr = Math.max(1, devicePixelRatio || 1);
   let w = innerWidth * dpr, h = innerHeight * dpr, zoom = dpr;
@@ -99,8 +99,9 @@ async function start() {
     bios: { url: "vendor/seabios.bin" },
     vga_bios: { url: "vendor/vgabios.bin" },
     hda: { buffer: image },
-    memory_size: 256 << 20,
-    vga_memory_size: 32 << 20,
+    // Each window holds its own pixels, so large monitors need more memory.
+    memory_size: (Math.max(W * H, window.screen.width * window.screen.height * devicePixelRatio ** 2) > 5e6 ? 512 : 256) << 20,
+    vga_memory_size: 64 << 20,
     screen_container: screen,
     disable_mouse: true,
     disable_speaker: true,

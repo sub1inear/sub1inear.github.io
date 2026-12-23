@@ -55,7 +55,7 @@ dap_lba:  .long 1, 0
 # Fields patched from outside. The web page writes the first three so the
 # desktop matches the browser window, pixel for pixel; tools/build.py writes kernel_sectors.
 .org 426
-want_scale:     .word 0            # quarters: 4 = 100%, 8 = 200%
+want_scale:     .word 0            # quarters: 4 = 100%, 12 = 300%
 want_w:         .word 0
 want_h:         .word 0
 kernel_sectors: .long 0

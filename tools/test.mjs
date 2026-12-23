@@ -20,7 +20,7 @@ async function machine(name, w = 1280, h = 720) {
   const vm = new V86({
     wasm_path: at("web/vendor/v86.wasm"), bios: { buffer: buffer("web/vendor/seabios.bin") },
     vga_bios: { buffer: buffer("web/vendor/vgabios.bin") }, hda: { buffer: image },
-    memory_size: 256 << 20, vga_memory_size: 32 << 20, disable_mouse: true, disable_speaker: true,
+    memory_size: 512 << 20, vga_memory_size: 64 << 20, disable_mouse: true, disable_speaker: true,
     fastboot: true, autostart: true,
   });
   const m = { vm, log: "", sent: [], t0: Date.now() };
@@ -107,7 +107,7 @@ const scenarios = {
     console.log(`    desktop after ${Date.now() - start} ms`);
     ok(!m.log.includes("BUG"), "command table is sorted");
     m.host("open rift"); // embedded content follows in real pixels
-    for (const [w, h, scale] of [[2560, 1440, 200], [1920, 1080, 125], [1600, 900, 150], [480, 1000, 100], [2560, 1600, 175], [1280, 720, 100]]) {
+    for (const [w, h, scale] of [[3840, 2160, 200], [1168, 2532, 300], [3840, 2880, 250], [2560, 1440, 200], [1920, 1080, 125], [1600, 900, 150], [480, 1000, 100], [2560, 1600, 175], [1280, 720, 100]]) {
       m.host(`display ${w} ${h} ${scale}`);
       const want = `${w}x${h} at ${scale}%`, asked = Date.now();
       while (!m.sent.some(s => s.startsWith("file") && s.includes(want))) { // applied by another task
