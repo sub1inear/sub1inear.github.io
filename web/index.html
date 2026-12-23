@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>sub1inear</title>
+<meta name="description" content="sub1inear builds things close to the metal: compilers, simulators, chess engines and embedded games. This site is a small operating system that boots in your browser.">
+<meta name="theme-color" content="#171717">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%23171717'/><path d='M5 27C7 13 14 9 27 7' fill='none' stroke='%23e87932' stroke-width='3.5' stroke-linecap='round'/></svg>">
+<style>
+@font-face { font-family: "JetBrains Mono"; src: url(vendor/JetBrainsMono-Regular.ttf); font-display: swap; }
+html, body { margin: 0; height: 100%; background: #171717; color: #e4e2de; overflow: hidden;
+  font: 15px/1.6 "JetBrains Mono", ui-monospace, monospace; overscroll-behavior: none; }
+a { color: #e87932; }
+#screen { position: fixed; inset: 0; display: grid; place-items: center; opacity: 0; touch-action: none; }
+#screen.on { opacity: 1; cursor: none; }
+#screen > div { display: none !important; }
+#screen canvas { display: block !important; width: var(--w) !important; height: var(--h) !important; }
+#games { position: fixed; left: 50%; top: 50%; width: var(--w); height: var(--h); transform: translate(-50%, -50%);
+  overflow: hidden; pointer-events: none; }
+#games iframe { position: absolute; border: 0; pointer-events: auto; }
+#games.busy iframe { pointer-events: none; }
+#status { position: fixed; inset: 0; display: grid; place-content: center; gap: 14px; padding: 24px; text-align: center; }
+#status p { margin: 0 auto; max-width: 46ch; }
+#track { width: min(260px, 70vw); height: 3px; margin: auto; background: #2c2d30; }
+#fill { height: 100%; width: 0; background: #e87932; }
+#link { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); max-width: 90vw; box-sizing: border-box;
+  padding: 10px 16px; background: #e87932; color: #171717; overflow-wrap: anywhere; }
+#keys { position: fixed; right: 12px; bottom: 12px; padding: 10px 14px; border: 0; border-radius: 6px;
+  background: #2c2d30; color: #e4e2de; font: inherit; }
+#typing { position: fixed; bottom: 0; left: 0; width: 1px; height: 1px; opacity: 0; font-size: 16px; }
+@media (hover: hover) and (pointer: fine) { #keys { display: none; } }
+[hidden] { display: none !important; }
+</style>
+
+<div id="screen" role="application" aria-label="sub1inear OS, a graphical desktop"><div></div><canvas></canvas></div>
+<div id="games"></div>
+<div id="status">
+  <p id="message">Loading the machine</p>
+  <div id="track"><div id="fill"></div></div>
+  <noscript><p>This site is an operating system that runs in your browser, so it needs JavaScript.
+    My projects are also on <a href="https://github.com/sub1inear">GitHub</a>.</p></noscript>
+</div>
+<a id="link" target="_blank" rel="noopener" hidden></a>
+<button id="keys" hidden>Keyboard</button>
+<textarea id="typing" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" tabindex="-1" aria-hidden="true"></textarea>
+
+<script type="module">
+const $ = id => document.getElementById(id);
+const screen = $("screen"), canvas = screen.querySelector("canvas");
+
+// The OS runs at the shape of this window, within limits the kernel draws well at.
+function pickSize() {
+  let w = Math.min(1440, Math.max(480, innerWidth)), h = w * innerHeight / innerWidth;
+  if (h < 480) { w *= 480 / h; h = 480; }
+  if (h > 1100) { w *= 1100 / h; h = 1100; }
+  return [Math.min(1920, Math.max(320, Math.round(w / 8) * 8)), Math.round(h)];
+}
+const [W, H] = pickSize();
+function fit() {
+  const k = Math.min(innerWidth / W, innerHeight / H);
+  document.documentElement.style.setProperty("--w", W * k + "px");
+  document.documentElement.style.setProperty("--h", H * k + "px");
+}
+addEventListener("resize", fit);
+fit();
+
+function fail(error) {
+  console.error(error);
+  $("track").hidden = true;
+  $("message").innerHTML = 'The machine could not start in this browser. Reload to try again, or see my projects on <a href="https://github.com/sub1inear">GitHub</a>.';
+}
+
+async function start() {
+  const [{ V86 }, image] = await Promise.all([
+    import("./vendor/libv86.mjs"),
+    fetch("sub1inear.img").then(r => r.ok ? r.arrayBuffer() : Promise.reject(new Error("disk image: " + r.status))),
+  ]);
+  // The boot sector has two fields for the screen size we want.
+  const sector = new DataView(image);
+  sector.setUint16(428, W, true);
+  sector.setUint16(430, H, true);
+
+  const emulator = window.emulator = new V86({
+    wasm_path: "vendor/v86.wasm",
+    bios: { url: "vendor/seabios.bin" },
+    vga_bios: { url: "vendor/vgabios.bin" },
+    hda: { buffer: image },
+    memory_size: 128 << 20,
+    vga_memory_size: 16 << 20,
+    screen_container: screen,
+    disable_mouse: true,
+    disable_speaker: true,
+    fastboot: true,
+    autostart: true,
+  });
+  emulator.add_listener("download-progress", e => {
+    if (e.total) $("fill").style.width = 100 * (e.file_index + e.loaded / e.total) / e.file_count + "%";
+  });
+  emulator.add_listener("download-error", fail);
+  emulator.add_listener("emulator-ready", () => { $("message").textContent = "Booting"; $("fill").style.width = "100%"; });
+  emulator.add_listener("screen-set-size", ([w, h, bpp]) => {
+    if (bpp !== 32) return;
+    screen.classList.add("on");
+    $("status").hidden = true;
+    $("keys").hidden = false;
+  });
+
+  // ---- from the kernel: log lines, and framed messages (STX verb arg ETX)
+  let line = "", message = null, booted = false;
+  emulator.add_listener("serial0-output-byte", byte => {
+    if (byte === 2) message = "";
+    else if (byte === 3 && message !== null) { receive(message); message = null; }
+    else if (message !== null) message += String.fromCharCode(byte);
+    else if (byte === 10) {
+      console.log(line);
+      line = "";
+      if (!booted) command("tz " + -new Date().getTimezoneOffset()); // the kernel is listening now
+      booted = true;
+    }
+    else line += String.fromCharCode(byte);
+  });
+  function receive(text) {
+    const space = text.indexOf(" "), verb = text.slice(0, space), arg = text.slice(space + 1);
+    if (verb === "open" && /^https?:\/\//.test(arg)) openLink(arg);
+    if (verb === "ready" && location.hash.length > 1) openHash();
+    if (verb === "embed") embed(...arg.split(" "));
+    if (verb === "poweroff" || verb === "reboot") $("games").replaceChildren();
+    if (verb === "poweroff") emulator.stop();
+  }
+  // The kernel says where an Arduboy window's contents are; Ardens goes on top.
+  function embed(id, x, y, w, h) {
+    if (!/^\w+$/.test(id)) return;
+    let frame = $("game-" + id);
+    if (x === "close" || x === "hide") {
+      if (!frame) return;
+      const focused = document.activeElement === frame;
+      if (x === "close") frame.remove();
+      else frame.style.display = "none"; // stops its animation frames, which pauses the game
+      if (focused) window.focus();
+      return;
+    }
+    const isNew = !frame;
+    if (isNew) {
+      frame = document.createElement("iframe");
+      frame.id = "game-" + id;
+      frame.title = id + ", an Arduboy game";
+      frame.allow = "autoplay; gamepad";
+      frame.src = "arduboy/index.html?" + id;
+      $("games").append(frame);
+    }
+    const shown = !isNew && frame.style.display !== "none";
+    Object.assign(frame.style, { display: "block", left: 100 * x / W + "%", top: 100 * y / H + "%",
+      width: 100 * w / W + "%", height: 100 * h / H + "%" });
+    if (!shown) frame.contentWindow.focus();
+  }
+  function openLink(url) {
+    const tab = window.open(url, "_blank");
+    if (tab) { tab.opener = null; return; }
+    $("link").href = url; // pop-up blocked: offer a real link instead
+    $("link").textContent = "Open " + url;
+    $("link").hidden = false;
+    setTimeout(() => { $("link").hidden = true; }, 8000);
+  }
+
+  // ---- to the kernel: absolute pointer packets and shell commands
+  const send = bytes => bytes.forEach(b => emulator.bus.send("serial0-input", b & 255));
+  function command(text) {
+    const bytes = [...new TextEncoder().encode(text)].slice(0, 120);
+    send([0xf2, bytes.length, ...bytes]);
+  }
+  function openHash() {
+    const slug = location.hash.slice(1);
+    if (/^[\w-]+$/.test(slug)) command("open blog " + slug);
+  }
+  addEventListener("hashchange", openHash);
+
+  let pending = null, last = "";
+  function pointer(e, wheel = 0) {
+    const r = canvas.getBoundingClientRect();
+    const x = Math.max(0, Math.min(W - 1, Math.round((e.clientX - r.left) * W / r.width)));
+    const y = Math.max(0, Math.min(H - 1, Math.round((e.clientY - r.top) * H / r.height)));
+    const buttons = e.buttons & 7, packet = [0xf1, x, x >> 8, y, y >> 8, buttons, wheel];
+    const key = packet.join();
+    if (key === last && !wheel) return;
+    last = key;
+    send(packet);
+  }
+  // Plain movement is sent at most once per frame; clicks go immediately.
+  screen.addEventListener("pointermove", e => {
+    if (!pending) requestAnimationFrame(() => { if (pending) pointer(pending); pending = null; });
+    pending = e;
+  });
+  for (const type of ["pointerdown", "pointerup", "pointercancel"])
+    screen.addEventListener(type, e => {
+      pending = null;
+      if (type === "pointerdown") {
+        screen.setPointerCapture(e.pointerId);
+        document.activeElement?.blur(); // take the keyboard back from a game
+        window.focus();
+      }
+      $("games").classList.toggle("busy", type === "pointerdown"); // drags pass over games
+      pointer(e);
+      e.preventDefault();
+    });
+  screen.addEventListener("wheel", e => {
+    pointer(e, Math.max(-3, Math.min(3, Math.sign(e.deltaY) * Math.ceil(Math.abs(e.deltaY) / 100))));
+    e.preventDefault();
+  }, { passive: false });
+  screen.addEventListener("contextmenu", e => e.preventDefault());
+
+  // ---- on-screen keyboards deliver text, not key presses
+  const typing = $("typing");
+  $("keys").addEventListener("click", () => typing.focus());
+  typing.addEventListener("input", e => {
+    if (e.inputType === "deleteContentBackward") emulator.keyboard_send_scancodes([0x0e, 0x8e]);
+    else if (e.inputType === "insertLineBreak") emulator.keyboard_send_scancodes([0x1c, 0x9c]);
+    else if (e.data) emulator.keyboard_send_text(e.data);
+    typing.value = " "; // keeps something there to delete
+  });
+}
+start().catch(fail);
+</script>
+</html>

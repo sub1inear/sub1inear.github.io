@@ -1,10 +1,10 @@
-# Sample workflow for building and deploying a Jekyll site to GitHub Pages
-name: Deploy Jekyll with GitHub Pages dependencies preinstalled
+# Builds the OS image and deploys the page that boots it to GitHub Pages
+name: Build and deploy the OS
 
 on:
   # Runs on pushes targeting the default branch
   push:
-    branches: ["master"]
+    branches: ["main"]
 
   # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
@@ -28,13 +28,23 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the timeline app shows the full commit history
       - name: Setup Pages
         uses: actions/configure-pages@v5
-      - name: Build with Jekyll
-        uses: actions/jekyll-build-pages@v1
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld
+          python3 -m pip install --break-system-packages pillow
+      - name: Build
+        run: python3 tools/build.py
+      - name: Set up Node
+        uses: actions/setup-node@v4
         with:
-          source: ./
-          destination: ./_site
+          node-version: 24
+      - name: Boot it and run the tests
+        run: node tools/test.mjs boot shell1 shell2 terminal && node tools/test.mjs windows games leaks mouse phone crash
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
 

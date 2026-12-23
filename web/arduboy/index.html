@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arduboy</title>
+<style>
+html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
+#canvas { display: block; width: 100%; height: 100%; border: 0; outline: 0; touch-action: none; }
+</style>
+<canvas id="canvas" tabindex="0"></canvas>
+<script>
+// Runs one of games/*.hex in Ardens: index.html?rift
+const canvas = document.getElementById("canvas"), game = location.search.slice(1);
+canvas.addEventListener("pointerdown", () => canvas.focus());
+canvas.addEventListener("contextmenu", e => e.preventDefault());
+addEventListener("focus", () => canvas.focus());
+var Module = {
+  canvas,
+  async onRuntimeInitialized() {
+    const set = (name, value) => Module.ccall("setparam", null, ["string", "string"], [name, value]);
+    set("g", "none");
+    set("z", "1");
+    set("p", "highcontrast");
+    set("touch", matchMedia("(pointer: coarse)").matches ? "1" : "0");
+    set("loading", "1");
+    if (!/^\w+$/.test(game)) return;
+    const reply = await fetch(`games/${game}.hex`);
+    if (!reply.ok) return;
+    const data = new Uint8Array(await reply.arrayBuffer()), at = Module._malloc(data.length);
+    Module.HEAPU8.set(data, at);
+    Module.ccall("load_file", "number", ["string", "string", "number", "number"], ["file", game + ".hex", at, data.length]);
+    Module._free(at);
+    canvas.focus();
+    document.documentElement.dataset.loaded = game;
+  },
+};
+</script>
+<script src="ArdensPlayer.js"></script>
+</html>

@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Builds the OS image and the website that boots it.
+
+    python tools/build.py            -> build/sub1inear.img and _site/
+    python tools/build.py --serve    -> the same, then http://localhost:8000
+
+Needs clang, ld.lld and Pillow. Every blog/*.md is published; blog/drafts/ is not.
+"""
+import calendar, functools, http.server, re, shutil, struct, subprocess, sys, time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT, SITE = ROOT / "build", ROOT / "_site"
+HOME = "/home/sub1inear"
+CFLAGS = ("--target=i686-unknown-none-elf -march=i686 -std=c11 -O2 -ffreestanding -fno-pic -fno-stack-protector "
+          "-fno-builtin -fno-unwind-tables -fno-asynchronous-unwind-tables -mno-sse -mno-mmx -Wall -Wextra -Werror").split()
+
+def git(*args):
+    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", check=True).stdout
+
+# ---- fonts ------------------------------------------------------------------
+ASCII = "".join(map(chr, range(32, 127)))
+# Order matters: glyph numbers continue after ASCII. Mirrored in fonts.h.
+EXTRA = "²√→←↑↓✓✗•·–—‘’“”…█▌░▒▓─│┌┐└┘├┤┬┴┼▲▼●○×≤≥∞□≈"
+FONTS = [("TEXT", "Regular", 8, 18, 13.34, ASCII + EXTRA), ("BOLD", "Bold", 8, 18, 13.34, ASCII + EXTRA),
+         ("HEAD", "Bold", 12, 26, 20, ASCII + EXTRA), ("LOGO", "Bold", 42, 80, 70, "sub1inear")]
+
+def build_fonts():
+    """Blob: per font, u32 w, h, offset per glyph (0 = missing); then 4-bit coverage."""
+    glyphs = ASCII + EXTRA
+    head_size = len(FONTS) * (2 + len(glyphs)) * 4
+    head, bits = b"", b""
+    for _, weight, w, h, size, chars in FONTS:
+        font = ImageFont.truetype(str(ROOT / f"tools/font/JetBrainsMono-{weight}.ttf"), size)
+        ascent, descent = font.getmetrics()
+        head += struct.pack("<II", w, h)
+        for ch in glyphs:
+            if ch not in chars:
+                head += struct.pack("<I", 0)
+                continue
+            im = Image.new("L", (w, h))
+            ImageDraw.Draw(im).text((0, (h - ascent - descent) // 2), ch, 255, font=font)
+            px = [(p + 8) // 17 for p in im.tobytes()]
+            head += struct.pack("<I", head_size + len(bits))
+            for y in range(h):
+                row = px[y * w:(y + 1) * w] + [0]
+                bits += bytes(row[x] | row[x + 1] << 4 for x in range(0, w, 2))
+    assert len(head) == head_size
+    (OUT / "fonts.bin").write_bytes(head + bits)
+    codes = ", ".join(hex(ord(c)) for c in EXTRA)
+    (OUT / "fonts.h").write_text(f"#define NGLYPHS {len(glyphs)}\n#define NFONTS {len(FONTS)}\n"
+                                 f"static const unsigned short extra_glyphs[] = {{{codes}}};\n")
+
+# ---- images -------------------------------------------------------------------
+def convert_image(path, max_w=440, max_h=440, max_frames=110):
+    """Header u16 w,h,frames,delay_ms,bpp,colors; u32 palette[]; pixels."""
+    im = Image.open(path)
+    n = getattr(im, "n_frames", 1)
+    if n > 1:  # Arduboy captures: two colours, 1 bit per pixel
+        step = 4 if n < 1000 else 5
+        first = 0 if n < 1000 else n // 3
+        frames, delay = b"", im.info.get("duration", 20) * step
+        picks = range(first, min(n, first + step * max_frames), step)
+        for i in picks:
+            im.seek(i)
+            frames += im.convert("L").point(lambda p: 255 * (p > 127)).convert("1").tobytes()
+        return struct.pack("<6H2I", *im.size, len(picks), delay, 1, 2, 0x0b0c0f, 0xf5f5f5) + frames
+    if im.mode == "RGBA":
+        im = Image.alpha_composite(Image.new("RGBA", im.size, "white"), im)
+    im = im.convert("RGB")
+    im.thumbnail((max_w, max_h), Image.LANCZOS)
+    gray = path.suffix == ".png"
+    if gray:  # diagrams: invert so they suit a dark page
+        im = ImageOps.invert(im.convert("L")).point(lambda p: 0x1f + p * 0xc8 // 255).convert("RGB")
+    im = im.quantize(16 if gray else 96)
+    pal = im.getpalette()
+    k = len(pal) // 3
+    colors = [pal[i * 3] << 16 | pal[i * 3 + 1] << 8 | pal[i * 3 + 2] for i in range(k)]
+    return struct.pack("<6H", *im.size, 1, 0, 8, k) + struct.pack(f"<{k}I", *colors) + im.tobytes()
+
+# ---- posts ----------------------------------------------------------------------
+IMG = re.compile(r'<img src="[^"]*/([\w-]+)\.\w+"(?: alt="([^"]*)")?[^>]*>')
+VIDEO = re.compile(r'<video controls>\s*<source src="([^"]+)"[^>]*>\s*</video>')
+IFRAME = re.compile(r'<iframe src="([^"]+)" title="?([^">]*)"?[^>]*></iframe>')
+
+def convert_post(path):
+    """Front matter and HTML embeds become the small dialect ui_markdown() draws."""
+    src = path.read_text(encoding="utf-8")
+    y, m, d, slug = re.match(r"(\d+)-(\d+)-(\d+)-(.+)", path.stem).groups()
+    date = f"{y}-{int(m):02}-{int(d):02}"
+    front, body = re.match(r"---\n(.*?)\n---\n(.*)", src, re.S).groups()
+    title = re.search(r'title: "(.*)"', front)[1]
+    body = IMG.sub(lambda t: f"!img {t[1]}|{t[2] or ''}", body)
+    body = VIDEO.sub(lambda t: f"!url {t[1]}|Watch {t[1].split('/')[-1]}", body)
+    body = re.sub(r'<iframe [^>]*title="Ardudemon"[^>]*></iframe>', "!app ardudemon|Play ArduDemon", body)
+    body = IFRAME.sub(lambda t: f"!url {t[1]}|Open {t[2]}", body)
+    body = body.replace("\t", "    ").replace("’", "'")
+    text = f"# {title}\n*{date}*\n\n{body.strip()}\n"
+    return dict(slug=slug, date=date, url=f"{y}/{int(m):02}/{int(d):02}/{slug}.html", title=title, text=text)
+
+def published_posts():
+    return sorted(map(convert_post, (ROOT / "blog").glob("*.md")), key=lambda p: (p["date"], p["slug"]))
+
+# ---- root filesystem --------------------------------------------------------------
+def build_rootfs(posts):
+    files, now = {}, int(time.time())
+    for p in sorted((ROOT / "rootfs").rglob("*")):
+        if p.is_file():
+            files["/" + p.relative_to(ROOT / "rootfs").as_posix()] = (now, p.read_text(encoding="utf-8").encode())
+    for post in posts:
+        stamp = calendar.timegm(time.strptime(post["date"], "%Y-%m-%d"))
+        files[f"{HOME}/blog/{post['date']}-{post['slug']}.md"] = (stamp, post["text"].encode())
+    log = git("log", "--format=%h %ad %s", "--date=short")
+    files["/var/log/site.log"] = (now, log.encode())
+    images = [p for p in (ROOT / "blog/images").rglob("*") if p.suffix in (".gif", ".png", ".jpeg", ".jpg")]
+    for p in images:
+        files[f"/usr/share/img/{p.stem}"] = (now, convert_image(p))
+    dirs = {str(parent).replace("\\", "/") for f in files for parent in Path(f).parents} - {"/"}
+    entries = [(d, now, None) for d in dirs] + [(f, t, data) for f, (t, data) in files.items()]
+    blob = struct.pack("<I", len(entries))
+    pad = lambda b: b + b"\0" * (-len(b) % 4)
+    for path, stamp, data in sorted(entries, key=lambda e: e[0]):
+        name = pad(path.encode() + b"\0")
+        blob += struct.pack("<III", stamp, 0xffffffff if data is None else len(data), len(name)) + name
+        blob += pad(data or b"")
+    (OUT / "rootfs.bin").write_bytes(blob)
+
+# ---- kernel, disk image, site -------------------------------------------------------
+def run(*cmd):
+    tool = shutil.which(cmd[0]) or sys.exit(f"{cmd[0]} is not installed")
+    subprocess.run([tool, *map(str, cmd[1:])], check=True)
+
+def build_image():
+    sources = sorted((ROOT / "kernel").rglob("*.[cS]"))
+    objects = [OUT / (s.name + ".o") for s in sources]
+    compile_ = lambda pair: run("clang", *CFLAGS, f"-I{ROOT / 'kernel'}", f"-I{OUT}", f"-Wa,-I{OUT}", "-c", pair[0], "-o", pair[1])
+    with ThreadPoolExecutor() as pool:
+        list(pool.map(compile_, zip(sources, objects)))
+    ld = ["ld.lld", "-m", "elf_i386", "-T", ROOT / "kernel/linker.ld", *objects]
+    run(*ld, "-o", OUT / "kernel.elf")
+    run(*ld, "--oformat=binary", "-o", OUT / "kernel.bin")
+    run("clang", "--target=i686-unknown-none-elf", "-c", ROOT / "boot/boot.S", "-o", OUT / "boot.o")
+    run("ld.lld", "-m", "elf_i386", "--image-base=0", "-Ttext=0x7c00", "--oformat=binary", "-o", OUT / "boot.bin", OUT / "boot.o")
+    boot, kernel = bytearray((OUT / "boot.bin").read_bytes()), (OUT / "kernel.bin").read_bytes()
+    assert len(boot) == 8192 and boot[510:512] == b"\x55\xaa"
+    sectors = -(-len(kernel) // 512)
+    boot[432:436] = struct.pack("<I", sectors)
+    image = bytes(boot) + kernel
+    track = 63 * 16 * 512  # whole cylinders keep every BIOS happy
+    image += b"\0" * (-len(image) % track)
+    (OUT / "sub1inear.img").write_bytes(image)
+    print(f"kernel {len(kernel) / 1024:.0f} KiB, image {len(image) / 1024:.0f} KiB")
+
+def build_site(posts):
+    shutil.rmtree(SITE, ignore_errors=True)
+    shutil.copytree(ROOT / "web", SITE)
+    shutil.copy(OUT / "sub1inear.img", SITE)
+    shutil.copytree(ROOT / "blog/images", SITE / "assets/images")  # posts elsewhere link to these
+    shutil.copy(ROOT / "tools/font/JetBrainsMono-Regular.ttf", SITE / "vendor")
+    shutil.copy(ROOT / "tools/font/OFL.txt", SITE / "vendor/OFL.txt")
+    for post in posts:  # old blog addresses open the same post inside the OS
+        page = SITE / post["url"]
+        page.parent.mkdir(parents=True, exist_ok=True)
+        target = f"../../../#{post['slug']}"
+        page.write_text(f'<!doctype html><meta charset="utf-8"><title>{post["title"]}</title>'
+                        f'<meta http-equiv="refresh" content="0;url={target}"><a href="{target}">{post["title"]}</a>\n',
+                        encoding="utf-8")
+
+def main():
+    OUT.mkdir(exist_ok=True)
+    posts = published_posts()
+    build_fonts()
+    build_rootfs(posts)
+    build_image()
+    build_site(posts)
+    if "--serve" in sys.argv:
+        # Windows may not know these types, and browsers insist on them.
+        http.server.SimpleHTTPRequestHandler.extensions_map.update({".mjs": "text/javascript", ".wasm": "application/wasm"})
+        handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=SITE)
+        print("http://localhost:8000")
+        http.server.ThreadingHTTPServer(("127.0.0.1", 8000), handler).serve_forever()
+
+if __name__ == "__main__":
+    main()

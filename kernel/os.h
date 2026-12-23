@@ -1,0 +1,273 @@
+// Everything the kernel shares between files.
+#pragma once
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+typedef uint8_t u8;
+typedef uint16_t u16;
+typedef uint32_t u32;
+typedef uint64_t u64;
+
+#define OS_NAME "sub1inear OS"
+#define OS_VERSION "1.0"
+#define HOME "/home/sub1inear"
+#define LEN(a) ((int)(sizeof(a) / sizeof(*(a))))
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+#define MAX(a, b) ((a) > (b) ? (a) : (b))
+#define CLAMP(v, lo, hi) MAX(lo, MIN(v, hi))
+
+// ---------------------------------------------------------------- core/lib.c
+void *memcpy(void *d, const void *s, size_t n);
+void *memmove(void *d, const void *s, size_t n);
+void *memset(void *d, int c, size_t n);
+int memcmp(const void *a, const void *b, size_t n);
+void fill32(u32 *d, u32 v, int n);
+void copy32(u32 *d, const u32 *s, int n);
+int strlen(const char *s);
+int strcmp(const char *a, const char *b);
+int strncmp(const char *a, const char *b, int n);
+char *strchr(const char *s, int c);
+char *strstr(const char *s, const char *sub);
+void strlcpy(char *d, const char *s, int cap);
+bool starts(const char *s, const char *prefix);
+int atoi(const char *s);
+int vsnprintf(char *buf, int cap, const char *fmt, va_list ap);
+int snprintf(char *buf, int cap, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+u32 rnd(void);
+int rnd_range(int lo, int hi); // [lo, hi)
+void rnd_seed(u32 s);
+float log2f_(float x);
+float sqrtf_(float x);
+int isqrt(int v);
+
+// ---------------------------------------------------------------- core/mem.c
+void mem_init(u32 start, u32 end);
+void *kmalloc(u32 n); // zeroed
+void *krealloc(void *p, u32 n);
+void kfree(void *p);
+u32 mem_total(void), mem_used(void);
+
+// ---------------------------------------------------------------- core/cpu.c
+struct bootinfo {
+    u32 mmap_count, width, height, pitch, fb, want_w, want_h;
+};
+#define BOOTINFO ((struct bootinfo *)0x5000)
+
+static inline void outb(u16 p, u8 v) { __asm__ volatile("outb %0,%1" ::"a"(v), "Nd"(p)); }
+static inline void outw(u16 p, u16 v) { __asm__ volatile("outw %0,%1" ::"a"(v), "Nd"(p)); }
+static inline u8 inb(u16 p) { u8 v; __asm__ volatile("inb %1,%0" : "=a"(v) : "Nd"(p)); return v; }
+static inline u16 inw(u16 p) { u16 v; __asm__ volatile("inw %1,%0" : "=a"(v) : "Nd"(p)); return v; }
+static inline u32 rdtsc(void) { u32 a, d; __asm__ volatile("rdtsc" : "=a"(a), "=d"(d)); (void)d; return a; }
+
+void cpu_init(void);
+void input_init(void);
+const char *cpu_vendor(void);
+extern volatile u32 ticks_ms;
+extern u32 cpu_mhz;
+u32 now_epoch(void); // local time, seconds since 1970
+extern int tz_minutes;
+struct tm { int year, mon, day, hour, min, sec, wday; };
+void to_tm(u32 epoch, struct tm *t);
+extern const char *const month_names[12];
+void reboot(void) __attribute__((noreturn));
+void poweroff(void) __attribute__((noreturn));
+
+void klog(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+extern char klog_buf[8192];
+extern int klog_len;
+void host_send(const char *verb, const char *arg); // message to the web page
+
+enum { EV_KEY, EV_MOUSE, EV_HOST };
+struct event {
+    u8 type, buttons;
+    bool down, relative;
+    int key, x, y, wheel; // key: scancode | 0x80 if extended
+};
+bool event_pop(struct event *e);
+extern char host_cmd[128];
+extern bool host_present; // the web page has spoken to us
+extern bool key_held[256];
+
+enum { K_UP = 256, K_DOWN, K_LEFT, K_RIGHT, K_HOME, K_END, K_PGUP, K_PGDN, K_DEL, K_CTRL = 0x1000 };
+// Feed every key event in order. Returns ASCII, K_*, or 0; ctrl-c is K_CTRL|'c'.
+int key_translate(int scancode, bool down);
+
+// ---------------------------------------------------------------- core/task.c
+struct term;
+enum { T_READY, T_SLEEP, T_BLOCKED, T_DEAD };
+struct task {
+    int pid, state;
+    char name[20];
+    u32 esp, wake, cpu_us;
+    void *stack;
+    void (*fn)(void *);
+    void *arg;
+    bool kill;
+    struct task *next;
+};
+extern struct task *current, *tasks;
+extern u32 idle_us;
+int new_pid(void);
+void task_init(void);
+struct task *task_spawn(const char *name, void (*fn)(void *), void *arg);
+void yield(void);
+void sleep_ms(u32 ms);
+void task_block(void);
+void task_wake(struct task *t);
+void task_exit(void) __attribute__((noreturn));
+u32 tsc_us(u32 delta);
+
+// ---------------------------------------------------------------- core/fs.c
+struct node {
+    char name[48];
+    bool dir;
+    struct node *parent, **kids;
+    int nkids, kidcap;
+    u8 *data;
+    u32 size, cap; // cap == 0: data lives in the kernel image, copy on write
+    u32 mtime;
+    int (*gen)(char *buf, int cap); // /proc-style generated file
+};
+extern struct node *fs_root;
+extern int fs_comparisons; // made by the most recent lookup
+void fs_init(void);
+struct node *fs_child(struct node *dir, const char *name);
+struct node *fs_find(struct node *cwd, const char *path);
+struct node *fs_create(struct node *cwd, const char *path, bool dir); // or existing
+bool fs_write(struct node *n, const void *data, u32 len, bool append);
+void fs_remove(struct node *n);
+bool fs_move(struct node *n, struct node *dir, const char *name);
+char *fs_read(struct node *n, u32 *len); // kmalloc'd, NUL-terminated
+void fs_path(struct node *n, char *buf, int cap);
+
+// ---------------------------------------------------------------- gui/gfx.c
+typedef struct {
+    u32 *px;
+    int w, h, x0, y0, x1, y1; // clip rectangle, exclusive
+} Surf;
+typedef struct { int w, h; const u32 *offs; const u8 *bits; } Font;
+extern Font F_TEXT, F_BOLD, F_HEAD, F_LOGO;
+extern Surf screen, back;
+
+#define C_BG 0x171717
+#define C_PANEL 0x1f2023
+#define C_RAISED 0x2c2d30
+#define C_EDGE 0x43474b
+#define C_DIM 0x8d9298
+#define C_TEXT 0xe4e2de
+#define C_WHITE 0xf5f5f5
+#define C_ORANGE 0xe87932
+#define C_RUST 0x9e451c
+#define C_GREEN 0x3db74e
+#define C_YELLOW 0xe8c04a
+#define C_BLUE 0x4c8fdb
+#define C_RED 0xd95f4b
+
+void gfx_init(void);
+Surf surf_new(int w, int h);
+void clip_set(Surf *s, int x, int y, int w, int h);
+void clip_reset(Surf *s);
+u32 mix(u32 bg, u32 fg, int a); // a: 0..255
+void fill(Surf *s, int x, int y, int w, int h, u32 c);
+void fill_a(Surf *s, int x, int y, int w, int h, u32 c, int a);
+void frame(Surf *s, int x, int y, int w, int h, u32 c);
+void fill_round(Surf *s, int x, int y, int w, int h, int r, u32 c);
+int corner_inset(int r, int row); // 24.8 fixed point
+void blit(Surf *d, int x, int y, Surf *s);
+void plot_a(Surf *s, int x, int y, u32 c, int a);
+void vspan(Surf *s, int x, float y0, float y1, u32 c, int a); // antialiased ends
+void line(Surf *s, int x0, int y0, int x1, int y1, u32 c);
+int utf8_glyph(const char **p);
+int text_cols(const char *s);
+void draw_glyph(Surf *s, Font *f, int x, int y, int g, u32 c);
+int text(Surf *s, Font *f, int x, int y, const char *str, u32 c); // returns end x
+int textf(Surf *s, Font *f, int x, int y, u32 c, const char *fmt, ...) __attribute__((format(printf, 6, 7)));
+void text_a(Surf *s, Font *f, int x, int y, const char *str, u32 c, int a);
+void flush(int x, int y, int w, int h); // back -> screen
+
+struct image {
+    u16 w, h, frames, delay, bpp, colors;
+    u32 pal[];
+};
+struct image *image_find(const char *name);
+void draw_image(Surf *s, struct image *im, int x, int y, int frame, int scale);
+void draw_wallpaper(Surf *s);
+float curve_log(float t); // the logo curve, 0..1 -> 0..1
+
+// ---------------------------------------------------------------- gui/wm.c
+typedef struct win Win;
+struct win {
+    int x, y, w, h; // content size; the title bar sits above y
+    int minw, minh, pid;
+    Surf s;
+    char title[56];
+    const char *app;
+    void (*draw)(Win *);
+    void (*key)(Win *, int key);
+    void (*resized)(Win *);
+    void (*closed)(Win *);
+    void *data;
+    bool dirty, closing, minimized, maximized;
+    int rx, ry, rw, rh; // geometry to restore after maximize
+    int anim_ms;        // redraw interval, 0 = only when dirty
+    u32 next_frame, cpu_us;
+    // input as seen by draw()
+    int mx, my, wheel;
+    bool down, clicked;
+    int active; // widget holding the mouse
+    const char *embed; // page content shown over the top embed_h rows
+    int embed_h;
+};
+#define TITLE_H 28
+#define BAR_H 28
+extern Win *wins[24];
+extern int nwins;
+extern bool boot_replay;
+Win *win_new(const char *app, const char *title, int w, int h, void (*draw)(Win *));
+void win_focus(Win *w);
+void wm_task(void *arg);
+void toast(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+void open_url(const char *url);
+
+// ---------------------------------------------------------------- gui/ui.c
+bool ui_hover(Win *w, int x, int y, int bw, int bh);
+bool ui_button(Win *w, int x, int y, const char *label, bool primary); // height 28
+int ui_button_w(const char *label);
+bool ui_row(Win *w, int x, int y, int bw, int bh, bool selected);
+int ui_slider(Win *w, int id, int x, int y, int bw, int v, int lo, int hi);
+int ui_scroll(Win *w, int id, int x, int y, int bw, int bh, int pos, int content); // clamps
+void ui_bar(Win *w, int x, int y, int bw, int bh, int pct, u32 c);
+int ui_markdown(Win *w, const char *src, int x, int y, int width); // returns bottom y
+
+// ---------------------------------------------------------------- apps/term.c / shell.c
+struct cell { u8 g, fg, bold; };
+struct term {
+    Win *win;
+    struct task *task;
+    int cols, rows, cx, cy, top, lines, scroll; // cy, top: absolute line numbers
+    struct cell *cells;
+    int fg, bold, esc, escn, escv[4];
+    int keys[64], kr, kw;
+    bool interrupt;
+};
+struct term *term_open(int cols, int rows, const char *first_command);
+void term_write(struct term *t, const char *s, int n);
+int term_getkey(struct term *t);
+void term_clear(struct term *t);
+void shell_task(void *term);
+void shell_host(const char *cmd); // run without a terminal
+void shell_init(void);
+extern const u32 term_pal[16];
+
+// ---------------------------------------------------------------- apps
+struct app { const char *name, *title, *icon, *about; void (*open)(void); };
+extern const struct app apps[];
+extern const int napps;
+bool app_open(const char *name);
+void open_reader(const char *dir, const char *title, const char *slug);
+void open_file(struct node *n);
+void open_editor(struct node *n);
+void open_rift(void), open_ardudemon(void), open_dungeon(void), open_search(void), open_monitor(void);
+void boot_sequence(void);
