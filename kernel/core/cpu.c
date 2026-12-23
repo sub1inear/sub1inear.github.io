@@ -49,6 +49,8 @@ void host_send(const char *verb, const char *arg) {
 static struct event queue[256];
 static volatile u32 qr, qw;
 char host_cmd[128];
+static char host_queue[8][128]; // commands waiting behind their EV_HOST events
+static volatile u32 hr, hw;
 bool host_present;
 
 static void push(struct event e) {
@@ -61,6 +63,7 @@ bool event_pop(struct event *e) {
     if (qr == qw) return false;
     *e = queue[qr % LEN(queue)];
     qr++;
+    if (e->type == EV_HOST) strlcpy(host_cmd, host_queue[hr++ % LEN(host_queue)], sizeof host_cmd);
     return true;
 }
 static void key_byte(u8 b) {
@@ -99,8 +102,10 @@ static void host_byte(u8 b) {
         int len = MIN(pkt[1], (int)sizeof host_cmd - 1);
         if (n < len + 2) return;
         n = 0;
-        memcpy(host_cmd, pkt + 2, len);
-        host_cmd[len] = 0;
+        if (hw - hr >= LEN(host_queue) || qw - qr >= LEN(queue)) return; // full: drop the newest
+        char *slot = host_queue[hw++ % LEN(host_queue)];
+        memcpy(slot, pkt + 2, len);
+        slot[len] = 0;
         push((struct event){.type = EV_HOST});
     }
 }

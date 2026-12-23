@@ -86,7 +86,7 @@ struct event {
     int key, x, y, wheel; // key: scancode | 0x80 if extended
 };
 bool event_pop(struct event *e);
-extern char host_cmd[128];
+extern char host_cmd[128]; // set by event_pop for EV_HOST
 extern bool host_present; // the web page has spoken to us
 extern bool key_held[256];
 

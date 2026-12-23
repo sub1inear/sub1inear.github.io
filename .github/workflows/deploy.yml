@@ -44,7 +44,10 @@ jobs:
         with:
           node-version: 24
       - name: Boot it and run the tests
-        run: node tools/test.mjs boot shell1 shell2 terminal && node tools/test.mjs windows games leaks mouse phone crash
+        run: | # a few machines at a time, to suit the runner's four cores
+          node tools/test.mjs boot shell1 shell2
+          node tools/test.mjs windows phone leaks
+          node tools/test.mjs terminal games mouse crash
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
 

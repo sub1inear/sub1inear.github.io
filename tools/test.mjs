@@ -181,6 +181,10 @@ const scenarios = {
     await m.until("ps", () => m.sent.at(-1).startsWith("file"));
     const rifts = m.sent.at(-1).split("\n").filter(l => l.endsWith("rift"));
     ok(rifts.length === 1, "one rift window");
+    for (const c of "abcdef") m.host(`echo ${c} >> /tmp/q`); // a burst arrives whole and in order
+    m.host("host /tmp/q");
+    await m.until("burst", () => m.sent.at(-1).startsWith("file a"));
+    ok(m.sent.at(-1) === "file a\nb\nc\nd\ne\nf", "no command was lost");
     m.host("kill " + parseInt(rifts[0]));
     await m.until("rift closed", () => last("rift") === "embed rift close");
     m.shot("icons");
@@ -219,11 +223,10 @@ const scenarios = {
     m.mouse(900, 62); await sleep(60); // drag About by its title bar
     for (let i = 0; i <= 10; i++) { m.mouse(900 - i * 20, 62 + i * 10, 1); await sleep(20); }
     m.mouse(700, 162);
-    await sleep(150);
+    await m.until("window to follow the pointer", () => orange(484, 156), 5000);
     m.shot("dragged");
-    ok(orange(484, 156), "window followed the pointer");
     await m.click(486 - 14 + 580 - 70, 162); // minimize it
-    ok(!orange(484, 156), "window minimized");
+    await m.until("window to minimize", () => !orange(484, 156), 5000);
     await m.click(54, 280); // Blog icon
     await sleep(400);
     m.shot("icon");
