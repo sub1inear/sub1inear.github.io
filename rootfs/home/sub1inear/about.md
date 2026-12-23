@@ -17,8 +17,3 @@ This page is one of those tools. You are looking at a small operating system wri
 
 ## Tools I reach for
 C, C++, Python, CMake, Linux, Git, GitHub, VS Code.
-
-## Why "sublinear"?
-A sublinear algorithm finishes without looking at all of its input. Binary search finds one value among a million in about 20 comparisons. Why look at everything?
-
-!app search|Race it yourself

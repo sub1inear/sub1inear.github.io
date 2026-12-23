@@ -3,7 +3,6 @@
 #include "os.h"
 
 struct node *fs_root;
-int fs_comparisons;
 extern const u8 rootfs_blob[];
 
 // Index of name in dir, or ~(insertion point).
@@ -11,7 +10,6 @@ static int search(struct node *dir, const char *name) {
     int lo = 0, hi = dir->nkids;
     while (lo < hi) {
         int mid = (lo + hi) / 2, c = strcmp(name, dir->kids[mid]->name);
-        fs_comparisons++;
         if (!c) return mid;
         if (c < 0) hi = mid;
         else lo = mid + 1;
@@ -42,7 +40,6 @@ static void detach(struct node *n) {
 // Walks path. With create, a missing last component is added.
 static struct node *walk(struct node *cwd, const char *path, bool create, bool dir) {
     struct node *n = *path == '/' || !cwd ? fs_root : cwd;
-    fs_comparisons = 0;
     if (*path == '~') {
         n = walk(NULL, HOME, false, true);
         path++;
@@ -147,7 +144,7 @@ static int gen_kmsg(char *b, int cap) {
     return n;
 }
 static int gen_version(char *b, int cap) {
-    return snprintf(b, cap, OS_NAME " " OS_VERSION " o(n) i686, built with " __VERSION__ "\n");
+    return snprintf(b, cap, OS_NAME " " OS_VERSION " i686, built with " __VERSION__ "\n");
 }
 
 // Blob: u32 count, then per file: u32 mtime, u32 size, u32 pathlen, path
@@ -178,5 +175,5 @@ void fs_init(void) {
     fs_create(NULL, "/proc", true);
     for (int i = 0; i < LEN(proc); i++) fs_create(NULL, proc[i].path, false)->gen = proc[i].gen;
     fs_create(NULL, "/tmp", true);
-    klog("fs: %u entries, %u KiB, sorted; lookups are O(log n)", count, bytes / 1024);
+    klog("fs: %u entries, %u KiB", count, bytes / 1024);
 }

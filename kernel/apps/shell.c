@@ -243,12 +243,11 @@ static int c_find(struct sh *s, int argc, char **argv) {
 }
 static int c_stat(struct sh *s, int argc, char **argv) {
     struct node *n = argc > 1 ? fs_find(s->cwd, argv[1]) : NULL;
-    int cmp = fs_comparisons;
     if (!n) return fail(s, "usage: stat FILE");
     char p[256];
     fs_path(n, p, sizeof p);
-    out(s, "%s\n  %s, %u %s\n  found in %s%d%s string comparisons\n", p, n->dir ? "directory" : "file",
-        n->dir ? (u32)n->nkids : n->size, n->dir ? "entries" : "bytes", COL(s, "32"), cmp, COL(s, "0"));
+    out(s, "%s\n  %s, %u %s\n", p, n->dir ? "directory" : "file",
+        n->dir ? (u32)n->nkids : n->size, n->dir ? "entries" : "bytes");
     return 0;
 }
 
@@ -455,22 +454,6 @@ static int c_fetch(struct sh *s, int argc, char **argv) {
     out(s, " %s└────────────────────────%s\n", COL(s, "30"), COL(s, "0"));
     return 0;
 }
-static int c_bsearch(struct sh *s, int argc, char **argv) {
-    int n = argc > 1 ? CLAMP(atoi(argv[1]), 1, 1000000000) : 1000000;
-    int target = argc > 2 ? CLAMP(atoi(argv[2]), 0, n - 1) : rnd_range(0, n), lo = 0, hi = n, steps = 0;
-    out(s, "looking for %d in 0..%d\n", target, n - 1);
-    while (lo < hi && !stopped(s)) {
-        int mid = lo + (hi - lo) / 2;
-        out(s, "%s%4d%s  [%d, %d)  probe %d\n", COL(s, "32"), ++steps, COL(s, "0"), lo, hi, mid);
-        if (mid == target) break;
-        if (target < mid) hi = mid;
-        else lo = mid + 1;
-        if (s->t && !s->out) sleep_ms(60);
-    }
-    out(s, "found in %s%d%s comparisons; a linear scan needs %s%d%s\n", COL(s, "32"), steps, COL(s, "0"), COL(s, "34"),
-        target + 1, COL(s, "0"));
-    return 0;
-}
 
 // ---- windows ----------------------------------------------------------------------------------
 static int c_open(struct sh *s, int argc, char **argv) {
@@ -553,7 +536,6 @@ static const struct cmd cmds[] = {
     {"ardudemon", c_app, "", "play ArduDemon"},
     {"blog", c_app, "[SLUG]", "read the blog"},
     {"boot", c_boot, "", "replay the boot sequence"},
-    {"bsearch", c_bsearch, "[N] [TARGET]", "watch a binary search"},
     {"cat", c_cat, "FILE...", "print files"},
     {"cd", c_cd, "[DIR]", "change directory"},
     {"clear", c_clear, "", "clear the screen"},
@@ -611,13 +593,10 @@ static int c_help(struct sh *s, int argc, char **argv) {
     out(s, "\n  Combine with  |  >  >>  ;  &&\n  Tab completes, arrows recall, Ctrl-C stops.\n");
     return 0;
 }
-static int lookup_comparisons;
 static const struct cmd *lookup(const char *name) {
     int lo = 0, hi = ncmds;
-    lookup_comparisons = 0;
     while (lo < hi) {
         int mid = (lo + hi) / 2, c = strcmp(name, cmds[mid].name);
-        lookup_comparisons++;
         if (!c) return &cmds[mid];
         if (c < 0) hi = mid;
         else lo = mid + 1;
@@ -627,7 +606,7 @@ static const struct cmd *lookup(const char *name) {
 void shell_init(void) {
     for (int i = 1; i < ncmds; i++)
         if (strcmp(cmds[i - 1].name, cmds[i].name) >= 0) klog("shell: BUG: '%s' is out of order", cmds[i].name);
-    klog("shell: %d commands, sorted", ncmds);
+    klog("shell: %d commands", ncmds);
 }
 
 // ---- parsing ------------------------------------------------------------------------------------
@@ -681,7 +660,7 @@ static int run_line(struct sh *s, const char *p) {
             bool capture = redir || op == OP_PIPE;
             if (capture) s->out = kmalloc(1), s->out_len = 0;
             if (c) rc = c->fn(s, argc, argv);
-            else rc = fail(s, "%s: command not found (checked %d of %d)", argv[0], lookup_comparisons, ncmds);
+            else rc = fail(s, "%s: command not found", argv[0]);
             if (redir) {
                 struct node *n = fs_create(s->cwd, redir, false);
                 if (!n || !fs_write(n, s->out, s->out_len, append)) rc = fail(s, "%s: cannot write", redir);

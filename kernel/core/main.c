@@ -11,7 +11,7 @@ static u32 find_memory(void) {
 }
 void kmain(void) {
     cpu_init();
-    klog(OS_NAME " " OS_VERSION ", kernel o(n) i686");
+    klog(OS_NAME " " OS_VERSION " i686");
     klog("cpu: %s, %u MHz", cpu_vendor(), cpu_mhz);
     u32 top = find_memory();
     mem_init((u32)__kernel_end, top);
@@ -22,7 +22,6 @@ void kmain(void) {
     input_init();
     rnd_seed(now_epoch() * 2654435761u ^ rdtsc());
     shell_init();
-    klog("sched: cooperative, O(tasks). Nobody is perfect.");
     boot_sequence();
     if (back.w > 800) {
         app_open("about");

@@ -92,8 +92,8 @@ async function commands(name, half) {
     ["ls blog | wc", "7"], ["echo a; echo b", "a\nb"], ["ls nope && echo no; echo yes", "yes"],
     ["mkdir d; echo one > d/f; echo two >> d/f; cat d/f", "one\ntwo"], ["mkdir e; echo one > e/f; cp e/f e/g; mv e/g h; cat h", "one"],
     ["mkdir x; touch x/y; echo > h; rm -r x; ls | grep h", "h"], ["echo 'c' > l; echo a >> l; echo b >> l; sort l", "a\nb\nc"],
-    ["grep -i RIFT about.md | wc", "0"], ["uname -a", "o(n)"], ["stat /proc/version", "comparisons"],
-    ["bsearch 1000 7", "found in"], ["cat /proc/meminfo", "MemTotal"], ["date", "20"], ["ps", "wm"], ["log | tail -n 1", "Add readme"],
+    ["grep -i RIFT about.md | wc", "0"], ["uname -a", "o(n)"], ["stat /proc/version", "bytes"],
+    ["cat /proc/meminfo", "MemTotal"], ["date", "20"], ["ps", "wm"], ["log | tail -n 1", "Add readme"],
   ];
   for (const [cmd, want] of cases.filter((_, i) => i % 2 === half)) { // a script, so that redirection covers the whole line
     await m.type(`echo '${cmd.replaceAll("'", '"')}' > /tmp/s\n`);
@@ -266,7 +266,7 @@ const scenarios = {
     m.sent.length = 0;
     await m.scan(0x39, 0xb9);
     await m.until("reboot", () => m.sent.includes("reboot"));
-    await m.until("second boot", () => m.log.split("kernel o(n)").length === 3);
+    await m.until("second boot", () => m.log.split("sub1inear OS 1.0 i686").length === 3);
   },
 };
 

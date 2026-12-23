@@ -131,7 +131,6 @@ struct node {
     int (*gen)(char *buf, int cap); // /proc-style generated file
 };
 extern struct node *fs_root;
-extern int fs_comparisons; // made by the most recent lookup
 void fs_init(void);
 struct node *fs_child(struct node *dir, const char *name);
 struct node *fs_find(struct node *cwd, const char *path);

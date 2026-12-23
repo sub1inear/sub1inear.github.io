@@ -163,7 +163,7 @@ static void panic(struct regs *r) {
         textf(&back, &F_TEXT, x, y, C_DIM, "eip %08x  err %08x  flags %08x", r->eip, r->err, r->eflags);
         textf(&back, &F_TEXT, x, y + 20, C_DIM, "eax %08x  ebx %08x  ecx %08x", r->eax, r->ebx, r->ecx);
         textf(&back, &F_TEXT, x, y + 40, C_DIM, "edx %08x  esi %08x  edi %08x", r->edx, r->esi, r->edi);
-        text(&back, &F_TEXT, x, y + 84, "Recovery is O(1): press any key to reboot.", C_ORANGE);
+        text(&back, &F_TEXT, x, y + 84, "Press any key to reboot.", C_ORANGE);
         flush(0, 0, back.w, back.h);
     }
     while (inb(0x64) & 1) inb(0x60);
