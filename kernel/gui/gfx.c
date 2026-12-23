@@ -106,6 +106,14 @@ void fill_a(Surf *s, int x, int y, int w, int h, u32 c, int a) {
     for (int j = cy0; j < cy1; j++)
         for (u32 *p = s->px + j * s->pw + cx0, *e = p + cx1 - cx0; p < e; p++) *p = mix(*p, c, a);
 }
+// Darkens towards black, for shadows.
+void shade(Surf *s, int x, int y, int w, int h, int a) {
+    CLIP(s, PX(x), PX(y), right(s, x + w), below(s, y + h));
+    u32 keep = 256 - a;
+    for (int j = cy0; j < cy1; j++)
+        for (u32 *p = s->px + j * s->pw + cx0, *e = p + cx1 - cx0; p < e; p++)
+            *p = ((*p & 0xff00ff) * keep >> 8 & 0xff00ff) | ((*p & 0xff00) * keep >> 8 & 0xff00);
+}
 void hline(Surf *s, int x, int y, int w, u32 c) { raw_fill(s, PX(x), PX(y), right(s, x + w), PX(y) + HAIR, c); }
 void vline(Surf *s, int x, int y, int h, u32 c) { raw_fill(s, PX(x), PX(y), PX(x) + HAIR, below(s, y + h), c); }
 void frame(Surf *s, int x, int y, int w, int h, u32 c) {
@@ -123,7 +131,8 @@ static int corner_inset(int r, int row) { // 24.8 fixed point
 static void rounded(Surf *s, int x, int y, int w, int h, int r, u32 c, bool bottom) {
     int x0 = PX(x), y0 = PX(y), x1 = right(s, x + w), y1 = below(s, y + h);
     r = PX(r);
-    for (int j = y0; j < y1; j++) {
+    if (x1 <= PX(s->x0) || x0 >= right(s, s->x1)) return;
+    for (int j = MAX(y0, PX(s->y0)), end = MIN(y1, below(s, s->y1)); j < end; j++) {
         int in = corner_inset(r, bottom ? MIN(j - y0, y1 - 1 - j) : j - y0), px = (in + 255) >> 8;
         raw_fill(s, x0 + px, j, x1 - px, j + 1, c);
         if (in & 255) {
@@ -177,11 +186,22 @@ void draw_glyph(Surf *s, Font *f, int x, int y, int g, u32 c) {
     int ox = PX(x), oy = PX(y), stride = (f->pw + 1) / 2;
     CLIP(s, ox, oy, ox + f->pw, oy + f->ph);
     const u8 *bits = f->bits + f->offs[g] + (cy0 - oy) * stride;
+    // Text nearly always sits on one colour, so its 16 blends are kept.
+    static u32 bg, fg, blend[16];
+    u32 under = s->px[cy0 * s->pw + cx0];
+    if (under != bg || c != fg || !blend[15]) {
+        bg = under;
+        fg = c;
+        for (int v = 0; v < 16; v++) blend[v] = mix(bg, fg, v * 17);
+        blend[15] = c | 0xff000000;
+    }
     for (int j = cy0; j < cy1; j++, bits += stride) {
         u32 *row = s->px + j * s->pw;
         for (int i = cx0; i < cx1; i++) {
-            int k = i - ox, v = bits[k >> 1] >> ((k & 1) * 4) & 15;
-            if (v) row[i] = v == 15 ? c : mix(row[i], c, v * 17);
+            int k = i - ox, v = bits[k >> 1];
+            if (!(k & 1) && !v) { i++; continue; } // two empty pixels
+            v = v >> ((k & 1) * 4) & 15;
+            if (v) row[i] = v == 15 ? c : row[i] == bg ? blend[v] : mix(row[i], c, v * 17);
         }
     }
 }

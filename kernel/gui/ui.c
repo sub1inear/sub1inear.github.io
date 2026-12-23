@@ -4,6 +4,16 @@
 #include "os.h"
 
 bool ui_hover(Win *w, int x, int y, int bw, int bh) {
+    int n = w->nhot;
+    if (n && w->hot[n - 1].y == y && w->hot[n - 1].h == bh && w->hot[n - 1].x + w->hot[n - 1].w == x)
+        w->hot[n - 1].w += bw; // the next letter of a link
+    else if (n < LEN(w->hot)) {
+        w->hot[n].x = x;
+        w->hot[n].y = y;
+        w->hot[n].w = bw;
+        w->hot[n].h = bh;
+        w->nhot++;
+    }
     return w->mx >= x && w->mx < x + bw && w->my >= y && w->my < y + bh;
 }
 int ui_button_w(const char *label) { return text_cols(label) * 8 + 24; }
@@ -86,7 +96,7 @@ static void put_word(struct ink *k) {
                     char url[256];
                     copy_until(url, sizeof url, k->url, ") \n");
                     k->w->clicked = false;
-                    open_url(url);
+                    k->w->link ? k->w->link(k->w, url) : open_url(url);
                 }
             }
         }
@@ -141,7 +151,7 @@ static bool is_keyword(const char *s, int n) {
         "else", "false", "for", "if", "int", "int8_t", "return", "static", "struct", "switch", "true", "uint16_t",
         "uint8_t", "void", "volatile", "while"};
     int lo = 0, hi = LEN(kw);
-    while (lo < hi) { // of course
+    while (lo < hi) {
         int mid = (lo + hi) / 2, c = strncmp(s, kw[mid], n);
         if (!c) c = kw[mid][n] ? -1 : 0;
         if (!c) return true;
@@ -200,14 +210,22 @@ static int code_block(Win *w, const char *p, const char *end, int x, int y, int 
 // - lists, ``` code, --- rules, and four directives:
 //   !img name|alt   !url address|label   !app name|label   !file path
 // plus "@ when | what", an entry on a timeline.
-int ui_markdown(Win *w, const char *p, int x, int y, int width) {
+int ui_markdown(Win *w, struct md_index *m, const char *src, int x, int y, int width) {
+    const char *p = src;
+    bool known = m->width == width;
+    if (!known) m->width = m->n = 0;
     struct ink k = {.w = w, .x = x, .y = y, .x0 = x, .x1 = x + width};
     int bx = x; // buttons on consecutive lines share a row
     next_hot = NULL;
-    while (*p) {
+    for (int i = 0; known && i < m->n && y + m->at[i].y <= w->s.y0; i++) p = src + m->at[i].off, k.y = y + m->at[i].y;
+    while (*p && !(known && k.y > w->s.y1)) {
         bool button = starts(p, "!url ") || starts(p, "!app ");
         if (!button && bx != x) bx = x, k.y += 38;
         k.x0 = k.x = x;
+        if (!known && bx == x && m->n < LEN(m->at) && (!m->n || k.y - y - m->at[m->n - 1].y > 400)) {
+            m->at[m->n].off = p - src;
+            m->at[m->n++].y = k.y - y;
+        }
         if (*p == '\n') { k.y += 10; p++; }
         else if (button) {
             char arg[256], label[64];
@@ -308,5 +326,9 @@ int ui_markdown(Win *w, const char *p, int x, int y, int width) {
     }
     if (hot_url != next_hot && (next_hot || w->mx >= 0)) w->dirty = true;
     hot_url = next_hot;
-    return k.y;
+    if (!known) {
+        m->width = width;
+        m->height = k.y - y;
+    }
+    return y + m->height;
 }

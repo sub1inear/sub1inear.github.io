@@ -42,6 +42,11 @@ static void damage_all(void) { damage(0, 0, back.w, back.h); }
 static void damage_win(Win *w) {
     damage(w->x - SHADOW, w->y - TITLE_H - SHADOW, w->w + 2 * SHADOW, w->h + TITLE_H + 2 * SHADOW + 4);
 }
+static void surface(Win *w) {
+    w->s = surf_new(w->w, w->h);
+    w->fresh = w->dirty = true;
+}
+void damage_title(Win *w) { damage(w->x, w->y - TITLE_H, w->w, TITLE_H); }
 static void damage_bar(void) { damage(0, 0, back.w, BAR_H); }
 
 // ---- windows ------------------------------------------------------------------
@@ -50,14 +55,21 @@ static Win *top_win(void) {
         if (!wins[i]->minimized) return wins[i];
     return NULL;
 }
+// The front window is about to change, or just did.
+static void damage_top(void) {
+    Win *t = top_win();
+    if (!t) return;
+    damage_win(t);
+    t->dirty = true;
+}
 void win_focus(Win *w) {
-    Win *old = top_win();
-    if (old) damage_win(old);
+    damage_top();
     w->minimized = false;
     int i = 0;
     while (i < nwins && wins[i] != w) i++;
     for (; i < nwins - 1; i++) wins[i] = wins[i + 1];
     if (nwins) wins[nwins - 1] = w;
+    w->dirty = true;
     damage_win(w);
     damage_bar();
 }
@@ -81,11 +93,9 @@ Win *win_new(const char *app, const char *title, int w, int h, void (*draw)(Win 
     if (n->x + n->w > back.w - 4) n->x = MAX(4, back.w - 4 - n->w);
     cascade = (cascade + 1) % 6;
     n->draw = draw;
-    n->s = surf_new(n->w, n->h);
-    n->dirty = true;
+    surface(n);
     n->mx = n->my = -1;
-    Win *old = top_win();
-    if (old) damage_win(old);
+    damage_top();
     wins[nwins++] = n;
     damage_win(n);
     damage_bar();
@@ -99,8 +109,7 @@ static void win_resize(Win *w, int nw, int nh) {
     kfree(w->s.px);
     w->w = nw;
     w->h = nh;
-    w->s = surf_new(nw, nh);
-    w->dirty = true;
+    surface(w);
     if (w->resized) w->resized(w);
     damage_win(w);
 }
@@ -132,7 +141,7 @@ static void win_destroy(int i) {
     if (w->closed) w->closed(w);
     kfree(w->s.px);
     kfree(w);
-    if (top_win()) damage_win(top_win());
+    damage_top();
 }
 
 // ---- messages and links ---------------------------------------------------------
@@ -238,10 +247,10 @@ static void draw_shadow(Win *w) {
     int x = w->x, y = w->y - TITLE_H + 4, ww = w->w, h = w->h + TITLE_H;
     for (int i = SHADOW; i > 0; i--) {
         int a = (SHADOW - i + 1) * 5, k = i - 1;
-        fill_a(&back, x - k, y - i, ww + 2 * k, 1, 0, a);
-        fill_a(&back, x - k, y + h + k, ww + 2 * k, 1, 0, a);
-        fill_a(&back, x - i, y - k, 1, h + 2 * k, 0, a);
-        fill_a(&back, x + ww + k, y - k, 1, h + 2 * k, 0, a);
+        shade(&back, x - k, y - i, ww + 2 * k, 1, a);
+        shade(&back, x - k, y + h + k, ww + 2 * k, 1, a);
+        shade(&back, x - i, y - k, 1, h + 2 * k, a);
+        shade(&back, x + ww + k, y - k, 1, h + 2 * k, a);
     }
 }
 static void draw_win(Win *w, bool focused) {
@@ -283,34 +292,52 @@ static void draw_cursor(void) {
         for (int i = 0; cursor_art[j][i]; i++)
             if (cursor_art[j][i] != ' ') fill(&back, mx + i, my + j, 1, 1, cursor_art[j][i] == 'X' ? 0x0b0c0f : C_WHITE);
 }
-static void compose(void) {
+// Paints one area from window k upwards; -1 starts at the wallpaper.
+static void layers(int x0, int y0, int x1, int y1, int k) {
     Win *top = top_win();
+    clip_set(&back, x0, y0, x1 - x0, y1 - y0);
+    if (k < 0) {
+        blit(&back, 0, 0, &wallpaper);
+        draw_icons();
+    }
+    for (int i = MAX(0, k); i < nwins; i++)
+        if (!wins[i]->minimized) draw_win(wins[i], wins[i] == top);
+    draw_bar();
+    if (toast_until) {
+        int tw = toast_w(), tx = back.w - tw - 16, ty = back.h - 56;
+        fill(&back, tx, ty, tw, 40, C_RAISED);
+        fill(&back, tx, ty, 3, 40, C_ORANGE);
+        text(&back, &F_TEXT, tx + 18, ty + 11, toast_msg, C_TEXT);
+    }
+    if (!host_present) draw_cursor(); // a browser shows its own
+}
+// Cuts an area along the windows from the front, so that nothing hidden
+// behind one is painted.
+static void paint(int x0, int y0, int x1, int y1, int k) {
+    for (; k >= 0; k--) {
+        Win *w = wins[k];
+        int ax = MAX(x0, w->x), ay = MAX(y0, w->y), bx = MIN(x1, w->x + w->w), by = MIN(y1, w->y + w->h);
+        if (w->minimized || ax >= bx || ay >= by) continue;
+        if (y0 < ay) paint(x0, y0, x1, ay, k - 1);
+        if (by < y1) paint(x0, by, x1, y1, k - 1);
+        if (x0 < ax) paint(x0, ay, ax, by, k - 1);
+        if (bx < x1) paint(bx, ay, x1, by, k - 1);
+        break;
+    }
+    if (k < 0) layers(x0, y0, x1, y1, -1);
+    else {
+        Win *w = wins[k];
+        layers(MAX(x0, w->x), MAX(y0, w->y), MIN(x1, w->x + w->w), MIN(y1, w->y + w->h), k);
+    }
+}
+static void compose(void) {
     for (int d = 0; d < ndmg; d++) {
-        int x = dmg[d].x, y = dmg[d].y, w = dmg[d].w, h = dmg[d].h, first = 0;
-        clip_set(&back, x, y, w, h);
-        // Skip whatever a window completely hides.
-        for (int i = nwins - 1; i >= 0 && !first; i--) {
-            Win *v = wins[i];
-            if (!v->minimized && x >= v->x && y >= v->y && x + w <= v->x + v->w && y + h <= v->y + v->h) first = i + 1;
-        }
-        if (!first) {
-            blit(&back, 0, 0, &wallpaper);
-            draw_icons();
-        }
-        for (int i = MAX(0, first - 1); i < nwins; i++)
-            if (!wins[i]->minimized) draw_win(wins[i], wins[i] == top);
-        draw_bar();
-        if (toast_until) {
-            int tw = toast_w(), tx = back.w - tw - 16, ty = back.h - 56;
-            fill(&back, tx, ty, tw, 40, C_RAISED);
-            fill(&back, tx, ty, 3, 40, C_ORANGE);
-            text(&back, &F_TEXT, tx + 18, ty + 11, toast_msg, C_TEXT);
-        }
-        if (!host_present) draw_cursor(); // a browser shows its own
+        int x = dmg[d].x, y = dmg[d].y, w = dmg[d].w, h = dmg[d].h;
+        paint(x, y, x + w, y + h, nwins - 1);
+        clip_reset(&back);
         flush(x, y, w, h);
     }
     ndmg = 0;
-    clip_reset(&back);
 }
 
 // ---- input ------------------------------------------------------------------------
@@ -329,7 +356,7 @@ static void on_press(void) {
             damage_win(w);
             w->minimized = true;
             damage_bar();
-            if (top_win()) damage_win(top_win());
+            damage_top();
         } else
             win_focus(w);
         return;
@@ -349,7 +376,7 @@ static void on_press(void) {
                 damage_win(w);
                 w->minimized = true;
                 damage_bar();
-                if (top_win()) damage_win(top_win());
+                damage_top();
             } else if (b == 1)
                 win_maximize(w);
             else
@@ -378,6 +405,16 @@ static void on_press(void) {
         drag = D_WIDGET;
         w->down = w->clicked = w->dirty = true;
     }
+}
+// Would the window look different with the mouse at x, y?
+static bool hover_changes(Win *w, int x, int y) {
+    if (w->nhot == LEN(w->hot)) return true; // too many areas to tell
+    for (int i = 0; i < w->nhot; i++) {
+        int x0 = w->hot[i].x, y0 = w->hot[i].y, x1 = x0 + w->hot[i].w, y1 = y0 + w->hot[i].h;
+        bool was = w->mx >= x0 && w->mx < x1 && w->my >= y0 && w->my < y1;
+        if (was != (x >= x0 && x < x1 && y >= y0 && y < y1)) return true;
+    }
+    return false;
 }
 static void on_mouse(struct event *e) {
     int ox = mx, oy = my, was = buttons;
@@ -419,12 +456,16 @@ static void on_mouse(struct event *e) {
         drag_win = NULL;
     }
     Win *target = drag == D_WIDGET ? drag_win : over;
-    if (under && under != target) under->mx = under->my = -1, under->dirty = true;
+    if (under && under != target) {
+        under->dirty |= hover_changes(under, -1, -1);
+        under->mx = under->my = -1;
+    }
     if (target && drag != D_MOVE && drag != D_SIZE) {
-        target->mx = mx - target->x;
-        target->my = my - target->y;
+        int x = mx - target->x, y = my - target->y;
+        target->dirty |= drag == D_WIDGET || e->wheel || hover_changes(target, x, y);
+        target->mx = x;
+        target->my = y;
         target->wheel += e->wheel;
-        target->dirty = true;
     }
 }
 static void handle(struct event *e) {
@@ -463,9 +504,9 @@ static void embed_sync(void) {
         if (!w) snprintf(msg, sizeof msg, "%s close", known[k].id);
         else if (w != top) snprintf(msg, sizeof msg, "%s hide", w->embed);
         else { // in real pixels
-            int x = w->x * gfx_scale >> 2, y = w->y * gfx_scale >> 2;
+            int x = w->x * gfx_scale >> 2, y = (w->y + w->embed_y) * gfx_scale >> 2;
             snprintf(msg, sizeof msg, "%s %d %d %d %d", w->embed, x, y, ((w->x + w->w) * gfx_scale >> 2) - x,
-                     ((w->y + w->embed_h) * gfx_scale >> 2) - y);
+                     ((w->y + w->embed_y + w->embed_h) * gfx_scale >> 2) - y);
         }
         if (strcmp(msg, known[k].sent)) {
             strlcpy(known[k].sent, msg, sizeof known[k].sent);
@@ -504,8 +545,7 @@ static void display_apply(void) {
         }
         w->minw = MIN(w->minw, w->w);
         w->minh = MIN(w->minh, w->h);
-        w->s = surf_new(w->w, w->h);
-        w->dirty = true;
+        surface(w);
         if (w->resized && (w->w != ww || w->h != hh)) w->resized(w);
     }
     drag = D_NONE;
@@ -523,10 +563,19 @@ void wm_task(void *arg) {
     mx = back.w / 2;
     my = back.h / 2;
     damage_all();
-    u32 last_minute = 0;
+    u32 last_minute = 0, last_frame = 0;
     for (;;) {
         struct event e;
-        while (event_pop(&e)) handle(&e);
+        bool pressed = false;
+        while (!pressed && event_pop(&e)) { // a press is drawn before anything else happens
+            int was = buttons;
+            handle(&e);
+            pressed = buttons & ~was & 1;
+        }
+        if (!pressed && ticks_ms - last_frame < 14) { // about 60 frames a second is plenty
+            sleep_ms(4);
+            continue;
+        }
         if (mode.w) display_apply();
         for (int i = nwins - 1; i >= 0; i--)
             if (wins[i]->closing) win_destroy(i);
@@ -545,13 +594,20 @@ void wm_task(void *arg) {
             w->next_frame = ticks_ms + w->anim_ms;
             u32 t = rdtsc();
             clip_reset(&w->s);
+            w->nhot = 0;
+            w->dy = 0;
+            w->dh = w->h;
             w->draw(w);
+            w->fresh = false;
             w->cpu_us += tsc_us(rdtsc() - t);
             w->clicked = false;
             w->wheel = 0;
-            damage(w->x, w->y, w->w, w->h);
+            damage(w->x, w->y + w->dy, w->w, w->dh);
         }
-        if (ndmg) compose();
+        if (ndmg) {
+            compose();
+            last_frame = ticks_ms;
+        }
         embed_sync();
         sleep_ms(4);
     }

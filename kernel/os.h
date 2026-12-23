@@ -178,6 +178,7 @@ void frame(Surf *s, int x, int y, int w, int h, u32 c);
 void fill_round(Surf *s, int x, int y, int w, int h, int r, u32 c);
 void fill_tab(Surf *s, int x, int y, int w, int h, int r, u32 c); // rounded on top only
 void blit(Surf *d, int x, int y, Surf *s);
+void shade(Surf *s, int x, int y, int w, int h, int a);
 void hline(Surf *s, int x, int y, int w, u32 c), vline(Surf *s, int x, int y, int h, u32 c);
 void grip(Surf *s, int x, int y, u32 c);
 void graph(Surf *s, int x, int y, int w, int h, float (*f)(float), int thick, u32 c, int a);
@@ -218,8 +219,14 @@ struct win {
     int mx, my, wheel;
     bool down, clicked;
     int active; // widget holding the mouse
-    const char *embed; // page content shown over the top embed_h rows
-    int embed_h;
+    const char *embed; // page content shown over embed_h rows from embed_y
+    int embed_y, embed_h;
+    void (*link)(Win *, const char *url); // takes over links in documents
+    // For drawing no more than necessary:
+    bool fresh;    // the surface is new and blank
+    int dy, dh;    // rows that draw() changed; it may narrow this
+    int nhot;      // areas that react to the mouse, noted by ui_hover
+    struct { short x, y, w, h; } hot[128];
 };
 #define TITLE_H 28
 #define BAR_H 28
@@ -228,6 +235,7 @@ extern int nwins;
 void display_set(int w, int h, int scale); // takes effect in the wm task
 Win *win_new(const char *app, const char *title, int w, int h, void (*draw)(Win *));
 void win_focus(Win *w);
+void damage_title(Win *w); // after changing w->title
 void wm_task(void *arg);
 void toast(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void open_url(const char *url);
@@ -240,7 +248,10 @@ bool ui_row(Win *w, int x, int y, int bw, int bh, bool selected);
 int ui_slider(Win *w, int id, int x, int y, int bw, int v, int lo, int hi);
 int ui_scroll(Win *w, int id, int x, int y, int bw, int bh, int pos, int content); // clamps
 void ui_bar(Win *w, int x, int y, int bw, int bh, int pct, u32 c);
-int ui_markdown(Win *w, const char *src, int x, int y, int width); // returns bottom y
+// Remembers where lines of a document fall, so only the visible part is laid
+// out. Zero it when the text changes.
+struct md_index { int width, height, n; struct { int off, y; } at[256]; };
+int ui_markdown(Win *w, struct md_index *m, const char *src, int x, int y, int width); // returns bottom y
 
 // ---------------------------------------------------------------- apps/term.c / shell.c
 struct cell { u8 g, fg, bold; };
@@ -248,7 +259,8 @@ struct term {
     Win *win;
     struct task *task;
     int cols, rows, cx, cy, top, lines, scroll; // cy, top: absolute line numbers
-    struct cell *cells;
+    struct cell *cells, *shown; // shown: what the window has now
+    int bar;                    // and the state of its scrollbar
     int fg, bold, esc, escn, escv[4];
     int keys[64], kr, kw;
     bool interrupt;
@@ -270,4 +282,6 @@ bool app_open(const char *name);
 void open_reader(const char *dir, const char *title, const char *slug);
 void open_file(struct node *n);
 void open_editor(struct node *n);
+void open_browser(void), browser_go(const char *address);
+void browser_reply(const char *what, int len); // from the web page
 void open_rift(void), open_ardudemon(void), open_dungeon(void), open_search(void), open_monitor(void);

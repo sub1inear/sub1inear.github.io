@@ -4,6 +4,7 @@
 #define CW 8
 #define CH 18
 #define PAD 8
+#define C_TERM 0x111112
 const u32 term_pal[16] = {0x43474b, C_RED,    C_GREEN,  C_YELLOW, C_BLUE,   0xb57edc, 0x55b8b0, C_TEXT,
                           C_DIM,    0xf07f6c, 0x66d977, 0xffdc73, 0x7db2f0, 0xd0a5ee, 0x7fd6cf, C_ORANGE};
 
@@ -82,31 +83,54 @@ static void resize(Win *w) {
         t->cx = MIN(t->cx, t->cols - 1);
     }
     if (t->cy - t->top >= t->rows) t->top = t->cy - t->rows + 1;
+    kfree(t->shown);
+    t->shown = kmalloc(t->rows * t->cols * sizeof(struct cell));
 }
 static void draw(Win *w) {
     struct term *t = w->data;
     int oldest = MAX(0, t->cy - t->lines + 1 + t->rows);
-    fill(&w->s, 0, 0, w->w, w->h, 0x111112);
+    Surf *s = &w->s;
+    if (w->fresh) {
+        fill(s, 0, 0, w->w, w->h, C_TERM);
+        memset(t->shown, 0, t->rows * t->cols * sizeof *t->shown);
+        t->bar = 0;
+    }
     t->scroll = CLAMP(t->scroll - w->wheel * 3, 0, MAX(0, t->top - oldest));
     int total = (t->top - oldest + t->rows) * CH;
-    if (t->top > oldest)
+    bool all = w->fresh;
+    if (t->top > oldest) {
+        fill(s, w->w - 12, 0, 12, w->h, C_TERM);
         t->scroll = t->top - oldest - ui_scroll(w, 1, w->w - 10, 4, 6, w->h - 20, (t->top - oldest - t->scroll) * CH,
                                                 total - t->rows * CH + w->h - 20) / CH;
-    int first = t->top - t->scroll;
-    for (int j = 0; j < t->rows && first + j <= t->cy; j++) {
-        struct cell *c = row(t, first + j);
-        for (int i = 0; i < t->cols; i++)
-            if (c[i].g) draw_glyph(&w->s, c[i].bold ? &F_BOLD : &F_TEXT, PAD + i * CW, PAD + j * CH, c[i].g, term_pal[c[i].fg & 15]);
+        int bar = 1 + t->scroll * 4 + total * 4096 + (w->active == 1 || ui_hover(w, w->w - 13, 4, 12, w->h - 20)) * 2;
+        all |= bar != t->bar;
+        t->bar = bar;
     }
-    int cy = t->cy - first;
-    if (cy < t->rows) {
-        bool focus = wins[nwins - 1] == w;
-        if (focus) {
-            fill(&w->s, PAD + t->cx * CW, PAD + cy * CH, CW, CH - 1, C_ORANGE);
-            draw_glyph(&w->s, &F_TEXT, PAD + t->cx * CW, PAD + cy * CH, row(t, t->cy)[t->cx].g, C_BG);
-        } else
-            frame(&w->s, PAD + t->cx * CW, PAD + cy * CH, CW, CH - 1, C_EDGE);
+    // Only cells that differ from what is on show are drawn again.
+    int first = t->top - t->scroll, lo = t->rows, hi = -1;
+    bool focus = wins[nwins - 1] == w;
+    for (int j = 0; j < t->rows; j++) {
+        struct cell *c = first + j <= t->cy ? row(t, first + j) : NULL, *old = t->shown + j * t->cols;
+        for (int i = 0; i < t->cols; i++, old++) {
+            int cursor = first + j == t->cy && i == t->cx ? 1 + focus : 0;
+            struct cell now = {0, 0, cursor << 1};
+            if (c && c[i].g) now = (struct cell){c[i].g, c[i].fg, c[i].bold | cursor << 1};
+            if (now.g == old->g && now.fg == old->fg && now.bold == old->bold) continue;
+            *old = now;
+            lo = MIN(lo, j);
+            hi = j;
+            int x = PAD + i * CW, y = PAD + j * CH;
+            clip_set(s, x, y, CW, CH);
+            fill(s, x, y, CW, CH, C_TERM);
+            if (cursor == 2) fill(s, x, y, CW, CH - 1, C_ORANGE);
+            if (cursor == 1) frame(s, x, y, CW, CH - 1, C_EDGE);
+            draw_glyph(s, now.bold & 1 ? &F_BOLD : &F_TEXT, x, y, now.g, cursor == 2 ? C_BG : term_pal[now.fg & 15]);
+        }
     }
+    clip_reset(s);
+    if (all) return;
+    w->dy = PAD + lo * CH;
+    w->dh = hi < 0 ? 0 : (hi - lo + 1) * CH;
 }
 static void key(Win *w, int k) {
     struct term *t = w->data;
@@ -122,6 +146,7 @@ static void closed(Win *w) { // the shell task frees the terminal on its way out
     t->task->kill = true;
     t->task->state = T_DEAD;
     kfree(t->cells);
+    kfree(t->shown);
     kfree(t);
 }
 struct term *term_open(int cols, int rows, const char *first_command) {

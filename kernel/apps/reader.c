@@ -5,6 +5,7 @@ struct reader {
     struct node *dir;
     int sel, scroll, list_scroll, height;
     char *text;
+    struct md_index index;
     char (*titles)[64];
     int count;
 };
@@ -12,6 +13,7 @@ static void load(struct reader *r, struct node *n) {
     kfree(r->text);
     r->text = fs_read(n, NULL);
     r->scroll = 0;
+    r->index.width = 0;
 }
 static void reader_draw(Win *w) {
     struct reader *r = w->data;
@@ -47,7 +49,7 @@ static void reader_draw(Win *w) {
     if (ui_hover(w, x, y, w->w - x, vh)) r->scroll += w->wheel * 60;
     r->scroll = ui_scroll(w, 2, w->w - 10, y + 4, 6, vh - 22, r->scroll, MAX(0, r->height - 22));
     clip_set(s, x, y, w->w - x - 14, vh);
-    int bottom = ui_markdown(w, r->text, x + pad, y + 20 - r->scroll, tw);
+    int bottom = ui_markdown(w, &r->index, r->text, x + pad, y + 20 - r->scroll, tw);
     clip_reset(s);
     // Dragging the page scrolls it, which is all a touch screen can do.
     static int grab;
