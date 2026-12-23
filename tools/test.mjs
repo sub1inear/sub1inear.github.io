@@ -101,9 +101,14 @@ async function commands(name, half) {
 }
 
 const scenarios = {
-  async boot() { // straight to the desktop, then live display changes
+  async boot() { // the kernel log, the desktop, then live display changes
     const start = Date.now(), m = await machine("boot");
+    await m.until("last log line", () => /shell: .*\n/.test(m.log));
+    const logged = Date.now();
+    await sleep(450);
+    m.shot("log");
     await m.until("desktop", () => m.sent.includes("ready"));
+    ok(Date.now() - logged > 500, "the log stays up for a moment");
     console.log(`    desktop after ${Date.now() - start} ms`);
     ok(!m.log.includes("BUG"), "command table is sorted");
     m.host("open rift"); // embedded content follows in real pixels

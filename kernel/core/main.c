@@ -9,6 +9,45 @@ static u32 find_memory(void) {
         if (m[i].type == 1 && m[i].base == 0x100000) return (u32)(m[i].base + MIN(m[i].len, (u64)0x3ff00000));
     return 64 << 20;
 }
+
+// Waits until ms after t0. False if a key press or click cut it short.
+static bool wait_until(u32 t0, u32 ms) {
+    while (ticks_ms - t0 < ms) {
+        struct event e;
+        while (event_pop(&e)) {
+            if (e.type == EV_HOST) shell_host(host_cmd);
+            else if (e.type == EV_KEY) key_translate(e.key, e.down); // keeps track of Shift and Ctrl
+            if (e.type == EV_KEY ? e.down : e.type != EV_HOST && (e.buttons & 1)) return false;
+        }
+        __asm__ volatile("hlt");
+    }
+    return true;
+}
+// Shows the kernel log line by line. It takes 0.8 s, and any key skips it.
+static void show_log(void) {
+    int y = 20, i = 0;
+    u32 t = ticks_ms;
+    clip_reset(&back);
+    fill(&back, 0, 0, back.w, back.h, C_BG);
+    flush(0, 0, back.w, back.h);
+    for (const char *p = klog_buf; *p && y < back.h - 30; y += 20) {
+        char l[160];
+        int n = 0;
+        for (; *p && *p != '\n'; p++)
+            if (n < (int)sizeof l - 1) l[n++] = *p;
+        l[n] = 0;
+        if (*p) p++;
+        char *body = strstr(l, "] ");
+        if (!body) continue;
+        body[1] = 0;
+        int x = text(&back, &F_TEXT, 20, y, l, C_EDGE);
+        text(&back, &F_TEXT, x + 8, y, body + 2, C_TEXT);
+        flush(0, y, back.w, 20);
+        if (!wait_until(t, ++i * 60)) return;
+    }
+    wait_until(t, 800);
+}
+
 void kmain(void) {
     cpu_init();
     klog(OS_NAME " " OS_VERSION " i686");
@@ -22,6 +61,7 @@ void kmain(void) {
     input_init();
     rnd_seed(now_epoch() * 2654435761u ^ rdtsc());
     shell_init();
+    show_log();
     if (back.w > 800) {
         app_open("about");
         wins[0]->x = back.w - wins[0]->w - 28;
