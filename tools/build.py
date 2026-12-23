@@ -168,7 +168,7 @@ def build_site(posts):
     # Browsers cache files separately, so a changed file needs a new address.
     index = SITE / "index.html"
     stamp = lambda m: m[0] + "?v=" + hashlib.sha256((SITE / m[0]).read_bytes()).hexdigest()[:10]
-    index.write_text(re.sub(r"vendor/[\w-]+\.\w+|sub1inear\.img\.gz", stamp, index.read_text(encoding="utf-8")), encoding="utf-8")
+    index.write_text(re.sub(r"vendor/[\w-]+\.\w+|browser\.js|sub1inear\.img\.gz", stamp, index.read_text(encoding="utf-8")), encoding="utf-8")
     for post in posts:  # old blog addresses open the same post inside the OS
         page = SITE / post["url"]
         page.parent.mkdir(parents=True, exist_ok=True)

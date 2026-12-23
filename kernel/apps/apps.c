@@ -13,6 +13,7 @@ const struct app apps[] = {
     {"projects", "Projects", "{}", "things I have built", open_projects},
     {"blog", "Blog", "Aa", "every post from the old site", open_blog},
     {"timeline", "Timeline", "├●", "how it all happened", open_timeline},
+    {"browser", "Browser", "<>", "read Wikipedia and open web pages", open_browser},
     {"search", "Search", "lg", "race linear against binary search", open_search},
     {"rift", "Rift", "3D", "play Rift, my laser tag game", open_rift},
     {"ardudemon", "ArduDemon", "AD", "play ArduDemon, my dungeon crawler", open_ardudemon},

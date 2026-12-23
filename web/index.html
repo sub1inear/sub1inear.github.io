@@ -82,8 +82,9 @@ function fail(error) {
 }
 
 async function start() {
-  const [{ V86 }, image] = await Promise.all([
+  const [{ V86 }, { browser }, image] = await Promise.all([
     import("./vendor/libv86.mjs"),
+    import("./browser.js"),
     fetch("sub1inear.img.gz").then(r => r.ok
       ? new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()
       : Promise.reject(new Error("disk image: " + r.status))),
@@ -140,10 +141,13 @@ async function start() {
     if (verb === "open" && /^https?:\/\//.test(arg)) openLink(arg);
     if (verb === "ready" && location.hash.length > 1) openHash();
     if (verb === "embed") embed(...arg.split(" "));
+    if (verb === "web") web.open(arg);
+    if (verb === "webback") web.back();
     if (verb === "poweroff" || verb === "reboot") $("games").replaceChildren();
     if (verb === "poweroff") emulator.stop();
   }
-  // The kernel says where an Arduboy window's contents are; Ardens goes on top.
+  // The kernel says where a game or a live web page belongs; it goes on top.
+  const web = browser(emulator, command);
   function embed(id, x, y, w, h) {
     if (!/^\w+$/.test(id)) return;
     let frame = $("game-" + id);
@@ -157,17 +161,21 @@ async function start() {
     }
     const isNew = !frame;
     if (isNew) {
-      frame = document.createElement("iframe");
+      frame = id.startsWith("web") ? web.frame() : game(id);
       frame.id = "game-" + id;
-      frame.title = id + ", an Arduboy game";
-      frame.allow = "autoplay; gamepad";
-      frame.src = "arduboy/index.html?" + id;
       $("games").append(frame);
     }
     const shown = !isNew && frame.style.display !== "none";
     Object.assign(frame.style, { display: "block", left: 100 * x / W + "%", top: 100 * y / H + "%",
       width: 100 * w / W + "%", height: 100 * h / H + "%" });
-    if (!shown) frame.contentWindow.focus();
+    if (!shown && !id.startsWith("web")) frame.contentWindow.focus();
+  }
+  function game(id) {
+    const frame = document.createElement("iframe");
+    frame.title = id + ", an Arduboy game";
+    frame.allow = "autoplay; gamepad";
+    frame.src = "arduboy/index.html?" + id;
+    return frame;
   }
   function openLink(url) {
     const tab = window.open(url, "_blank");

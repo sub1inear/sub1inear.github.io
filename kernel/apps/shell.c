@@ -483,6 +483,19 @@ static int c_app(struct sh *s, int argc, char **argv) { // about, projects, blog
     else app_open(argv[0]);
     return 0;
 }
+static int c_browse(struct sh *s, int argc, char **argv) {
+    (void)s;
+    if (argc > 1 && starts(argv[1], "--")) { // answers from the web page
+        browser_reply(argv[1] + 2, argc > 2 ? atoi(argv[2]) : 0);
+        return 0;
+    }
+    char address[256] = "";
+    for (int i = 1, n = 0; i < argc && n < (int)sizeof address - 1; i++)
+        n += snprintf(address + n, sizeof address - n, "%s%s", i > 1 ? " " : "", argv[i]);
+    open_browser();
+    if (*address) browser_go(address);
+    return 0;
+}
 static int c_display(struct sh *s, int argc, char **argv) {
     if (argc == 4) display_set(CLAMP(atoi(argv[1]), 480, 16000), CLAMP(atoi(argv[2]), 480, 12000), atoi(argv[3]) / 25);
     else out(s, "%dx%d at %d%%\n", screen.w, screen.h, gfx_scale * 25);
@@ -535,6 +548,7 @@ static const struct cmd cmds[] = {
     {"about", c_app, "", "who made this"},
     {"ardudemon", c_app, "", "play ArduDemon"},
     {"blog", c_app, "[SLUG]", "read the blog"},
+    {"browse", c_browse, "[ADDRESS | WORDS]", "open a web page, or search"},
     {"cat", c_cat, "FILE...", "print files"},
     {"cd", c_cd, "[DIR]", "change directory"},
     {"clear", c_clear, "", "clear the screen"},

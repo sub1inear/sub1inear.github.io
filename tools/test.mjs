@@ -181,6 +181,44 @@ const scenarios = {
     has(await m.sh("cat notes.txt"), "hello from the editor\nsecond line");
     ok(!m.log.includes("panic"), "no panic");
   },
+  async browser() { // this test plays the part of the web page
+    const m = await machine("browser");
+    await m.ready();
+    const asked = () => m.sent.filter(s => s.startsWith("web ")).at(-1)?.match(/^web (\d+) (\d+) (.*)$/) ?? [];
+    const answer = async text => {
+      const bytes = new TextEncoder().encode(text);
+      m.vm.write_memory(bytes, +asked()[1]);
+      m.host("browse --doc " + bytes.length);
+      await sleep(150);
+    };
+    m.host("open browser");
+    await sleep(300);
+    m.shot("home");
+    await m.type("hi & bye\n");
+    await m.until("search", () => asked()[3] === "https://en.wikipedia.org/w/index.php?search=hi%20%26%20bye");
+    await answer("# Results\n\n[First](https://en.wikipedia.org/wiki/First)\n" + "Some words on a line.\n".repeat(3000));
+    m.shot("doc");
+    await m.click(300, 250); // somewhere on the page, not on a link
+    for (let y = 160; y < 400 && asked()[3].includes("search="); y += 8) await m.click(340, y); // find the link
+    ok(asked()[3] === "https://en.wikipedia.org/wiki/First", "a link was followed");
+    m.host("browse example.com");
+    await m.until("address", () => asked()[3] === "https://example.com");
+    m.host("browse --frame");
+    const embed = () => m.sent.filter(s => /^embed web\d /.test(s)).at(-1);
+    await m.until("frame", () => /^embed web\d \d+ \d+ \d+ \d+$/.test(embed()));
+    m.shot("frame");
+    m.host("open about");
+    await m.until("frame hidden", () => /hide$/.test(embed()));
+    m.host("browse http://a.b/c");
+    await m.until("frame closed", () => /close$/.test(embed()));
+    ok(asked()[3] === "https://a.b/c", "http becomes https");
+    await answer("x".repeat(262143)); // as long as the buffer allows
+    m.host("browse --back");
+    await m.until("back", () => asked()[3] === "https://example.com");
+    m.host("browse --doc 999999999"); // nonsense must not hurt
+    await sleep(200);
+    ok(!m.log.includes("panic"), "no panic");
+  },
   async games() { // the page is told where Ardens belongs, and when to hide it
     const m = await machine("games");
     await m.ready();
