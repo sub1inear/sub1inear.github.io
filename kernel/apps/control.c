@@ -93,6 +93,18 @@ R(tz) {
     else say(r, "UTC%s%d minutes\n", tz_minutes < 0 ? "" : "+", tz_minutes);
     return 0;
 }
+R(music) {
+    UNUSED;
+    if (argc == 4 && !strcmp(argv[1], "--playing") && current->proc) music_playing(current->proc->pid, atoi(argv[2]), argv[3]);
+    else open_music();
+    return 0;
+}
+R(volume) {
+    UNUSED;
+    if (argc > 1) settings.volume = CLAMP(atoi(argv[1]), 0, 100), settings_save();
+    else say(r, "%d\n", settings.volume);
+    return 0;
+}
 // Hands a file to the page (or the test harness) on the other end of COM1.
 R(host) {
     struct node *n = argc > 1 ? fs_find(cwd, argv[1]) : NULL;
@@ -118,7 +130,7 @@ R(crash) { UNUSED; __asm__ volatile("ud2"); return 0; }
 
 static const struct { const char *name; request f; } requests[] = {
     {"blog", r_blog}, {"browse", r_browse}, {"clipboard", r_clipboard}, {"crash", r_crash}, {"display", r_display}, {"edit", r_edit}, {"host", r_host},
-    {"notify", r_notify}, {"open", r_open}, {"ps", r_ps}, {"reboot", r_reboot}, {"reset", r_reset}, {"shutdown", r_shutdown}, {"tz", r_tz},
+    {"music", r_music}, {"notify", r_notify}, {"open", r_open}, {"ps", r_ps}, {"reboot", r_reboot}, {"reset", r_reset}, {"shutdown", r_shutdown}, {"tz", r_tz}, {"volume", r_volume},
 };
 int control(struct node *cwd, int argc, char **argv, char *b, int cap) { // -1: no such request
     struct reply r = {b, 0, cap};

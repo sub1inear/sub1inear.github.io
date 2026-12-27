@@ -66,6 +66,7 @@ void kmain(void) {
     input_init();
     rnd_seed(now_epoch() * 2654435761u ^ rdtsc());
     net_init();
+    audio_init();
     control_init();
     show_log();
     settings_load();

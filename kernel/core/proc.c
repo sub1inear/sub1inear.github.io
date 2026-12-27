@@ -294,7 +294,7 @@ static void deliver(struct regs *r, bool restart, u32 call) {
             p->status = sig << 8 | 0x7f;
             struct proc *parent = find(p->ppid);
             if (parent) proc_signal(parent, SIG_CHLD), wakeup(parent);
-            else if (p->ppid == -1) p->stopped = false; // nobody could ever continue it
+            else if (p->ppid == -1 && !p->pausable) p->stopped = false; // nobody could ever continue it
             while (p->stopped) task_block();
             continue;
         }
@@ -441,6 +441,7 @@ static int sys_open(const char *path, int flags) {
     struct proc *p = current->proc;
     if (!strcmp(path, "/dev/tty")) return p->tty ? fd_new(file_tty(p->tty), 0) : -E_NOENT;
     struct node *n = fs_find(p->cwd, path);
+    if (n && n->gen && !strcmp(n->name, "audio")) return !audio_present ? -E_NODEV : flags & OPEN_READ ? -E_INVAL : fd_new(file_audio(p->pid), 0);
     if (n && (flags & OPEN_CREATE) && (flags & OPEN_EXCL)) return -E_EXIST;
     if (!n && (flags & OPEN_CREATE)) n = fs_create(p->cwd, path, false);
     if (!n) return -E_NOENT;

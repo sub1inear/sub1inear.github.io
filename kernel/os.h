@@ -192,7 +192,7 @@ void disk_erase(void);
 bool disk_usage(u32 *used, u32 *total); // in bytes; false without a disk
 
 // ---------------------------------------------------------------- core/file.c
-enum { F_NODE, F_PIPE, F_TTY, F_SOCK };
+enum { F_NODE, F_PIPE, F_TTY, F_SOCK, F_AUDIO };
 #define E_RESTART 512 // inside the kernel: a signal came first, repeat the call after it
 struct file {
     int type, refs, flags;
@@ -202,8 +202,9 @@ struct file {
     struct pipe *pipe;
     struct term *term;
     struct sock *sock;
+    struct voice *voice;
 };
-struct file *file_sock(struct sock *s), *file_node(struct node *n, int flags), *file_tty(struct term *t), *file_ref(struct file *f);
+struct file *file_sock(struct sock *s), *file_audio(int pid), *file_node(struct node *n, int flags), *file_tty(struct term *t), *file_ref(struct file *f);
 void file_pipe(struct file *ends[2]); // read, write
 void file_close(struct file *f);
 int file_read(struct file *f, void *b, u32 n), file_write(struct file *f, const void *b, u32 n);
@@ -217,6 +218,16 @@ int sock_connect(struct sock *s, u32 ip, u16 port), sock_bind(struct sock *s, u1
 int sock_send(struct sock *s, const u8 *b, u32 n, const struct sys_addr *to), sock_receive(struct sock *s, u8 *b, u32 n, struct sys_addr *from);
 int sock_option(struct sock *s, int what, u32 v), gen_net(char *b, int cap);
 
+// ---------------------------------------------------------------- core/audio.c
+#define AUDIO_WAVE 2048
+extern bool audio_present;
+extern short audio_wave[AUDIO_WAVE];
+void audio_init(void), audio_irq(int irq);
+struct voice *audio_open(int pid);
+int audio_write(struct voice *v, const u8 *b, u32 n), audio_position(int pid);
+void audio_close(struct voice *v);
+bool audio_playing(void);
+
 // ---------------------------------------------------------------- core/proc.c
 #define NFILES 32
 struct proc {
@@ -229,7 +240,7 @@ struct proc {
     struct node *cwd;
     struct term *tty;
     u32 pending, blocked, handler[SIG_COUNT], restorer; // handler: 0 default, 1 ignore
-    bool stopped, stop_seen, zombie;
+    bool stopped, stop_seen, zombie, pausable; // pausable: its starter will continue it
     int status;
     u8 fpu[108];
     struct proc *next;
@@ -365,7 +376,7 @@ void menu_open(const struct menu_item *items, int n, Win *w); // at the mouse; w
 extern bool desktop_restart; // open the first windows again
 
 // ---------------------------------------------------------------- gui/settings.c
-extern struct settings { bool clock12, seconds, tz_manual, doodles; int accent, tz, engine; char wallpaper[96]; } settings;
+extern struct settings { bool clock12, seconds, tz_manual, doodles; int accent, tz, engine, volume; char wallpaper[96]; } settings;
 extern const struct accent { const char *name; u32 main, dim, hot; } accents[];
 extern const int naccents;
 void settings_load(void), settings_save(void); // save also applies
@@ -445,6 +456,8 @@ void open_file(struct node *n);
 void open_editor(struct node *n);
 bool open_picture(struct node *n); // false if it is none
 void open_paint_file(struct node *n), open_paint(void), open_calc(void);
+void open_music(void), open_music_file(struct node *n), music_playing(int pid, int length, const char *title);
+bool music_file(struct node *n); // can it be played?
 void open_files(const char *path), open_settings(void);
 void file_glyph(struct node *n, char *b, int cap), file_label(struct node *n, char *b, int cap);
 void file_move_into(struct node *n, struct node *dir), file_trash(struct node *n);

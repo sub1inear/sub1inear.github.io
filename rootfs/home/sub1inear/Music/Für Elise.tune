@@ -1,0 +1,8 @@
+title Für Elise (Beethoven)
+tempo 72
+voice right piano 62
+voice left piano 46
+right: =.25 e5 d#5 | e5 d#5 e5 b4 d5 c5 | a4*.5 - c4 e4 a4 | b4*.5 - e4 g#4 b4 | c5*.5 - e4 e5 d#5
+right: e5 d#5 e5 b4 d5 c5 | a4*.5 - c4 e4 a4 | b4*.5 - e4 c5 b4 | a4*1
+left: =.25 -*.5 | -*1.5 | a2 e3 a3 -*.75 | e2 e3 g#3 -*.75 | a2 e3 a3 -*.75
+left: -*1.5 | a2 e3 a3 -*.75 | e2 e3 g#3 -*.75 | a2 e3 a3 -*.25

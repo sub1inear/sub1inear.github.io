@@ -223,7 +223,7 @@ static void on_irq(int irq) {
         }
     } else if (irq == 4)
         while (inb(COM1 + 5) & 1) host_byte(inb(COM1));
-    else if (irq) card_irq(irq);
+    else if (irq) card_irq(irq), audio_irq(irq);
     if (irq >= 8) outb(0xa0, 0x20);
     outb(0x20, 0x20);
 }

@@ -282,6 +282,7 @@ void fs_init(void) {
     struct node *null = fs_create(NULL, "/dev/null", false);
     null->gen = gen_null;
     null->null = true;
+    fs_create(NULL, "/dev/audio", false)->gen = gen_null;
     fs_create(NULL, "/dev/tty", false)->gen = gen_null; // opening it is up to proc.c
     from_image(fs_root);
     klog("fs: %u entries, %u KiB", count, bytes / 1024);

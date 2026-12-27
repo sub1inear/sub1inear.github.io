@@ -21,6 +21,7 @@ const struct app apps[] = {
     {"dungeon", "how ArduDemon builds its levels", open_dungeon},
     {"monitor", "tasks, windows and memory", open_monitor},
     {"calc", "calculator", open_calc},
+    {"music", "play music", open_music},
     {"paint", "draw pictures", open_paint},
     {"files", "look through the files", open_home},
     {"settings", "colors, clock, storage", open_settings},

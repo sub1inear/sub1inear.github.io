@@ -2,7 +2,7 @@
 #include "os.h"
 
 struct panel { int section; };
-static const char *const sections[] = {"Appearance", "Clock", "Browser", "Storage", "About"};
+static const char *const sections[] = {"Appearance", "Clock", "Sound", "Browser", "Storage", "About"};
 static const struct { const char *name, *label; } papers[] = {{"curve", "O(log n)"}, {"growth", "Growth rates"}, {"grid", "Grid"}, {"plain", "Plain"}};
 
 static bool choice(Win *w, int *x, int y, const char *label, bool on) {
@@ -87,7 +87,21 @@ static void draw(Win *w) {
         } else textf(s, &F_TEXT, x, y + 5, C_DIM, "UTC%s%d:%02d", tz_minutes < 0 ? "-" : "+", off / 60, off % 60);
         break;
     }
-    case 2:
+    case 2: {
+        static bool held;
+        text(s, &F_BOLD, x, y, "Volume", C_ACCENT);
+        y += 30;
+        int v = ui_slider(w, 1, x + 4, y, MIN(width, 320) - 60, settings.volume, 0, 100);
+        textf(s, &F_TEXT, x + MIN(width, 320) - 40, y, C_TEXT, "%d%%", v);
+        if (v != settings.volume) settings.volume = v, w->dirty = true;
+        if (held && !w->active) save = true;
+        held = w->active == 1;
+        y += 40;
+        if (audio_present && ui_button(w, x, y, "Try it", false)) control_host("play /usr/share/sounds/ding.tune");
+        if (!audio_present) text(s, &F_TEXT, x, y, "There is no sound card.", C_DIM);
+        break;
+    }
+    case 3:
         text(s, &F_BOLD, x, y, "Search engine", C_ACCENT);
         y += 26;
         cx = x;
@@ -104,7 +118,7 @@ static void draw(Win *w) {
         if (choice(w, &cx, y, "On", settings.doodles)) settings.doodles = true, save = true;
         if (choice(w, &cx, y, "Off", !settings.doodles)) settings.doodles = false, save = true;
         break;
-    case 3: {
+    case 4: {
         u32 used, total;
         if (disk_usage(&used, &total)) {
             textf(s, &F_TEXT, x, y, C_TEXT, "%u KiB of %u MiB used", used >> 10, total >> 20);
@@ -122,7 +136,7 @@ static void draw(Win *w) {
         text(s, &F_TEXT, x, y + 34, "Also removes every file you made.", C_DIM);
         break;
     }
-    case 4:
+    case 5:
         text(s, &F_TEXT, x, y, OS_NAME " " OS_VERSION, C_TEXT);
         textf(s, &F_TEXT, x, y + 24, C_DIM, "%s at %u MHz", cpu_vendor(), cpu_mhz);
         textf(s, &F_TEXT, x, y + 48, C_DIM, "%u MiB of memory", (mem_total() + vm_total()) >> 20);

@@ -5,4 +5,6 @@ Welcome. This is a real (small) operating system.
   ls blog         posts from the old site
   cat about.md    or just: about
   cc -run life.c  compile and run a C program
+  play Music/*    some music
+  net             network address and connections
   sh demo.sh      a short tour

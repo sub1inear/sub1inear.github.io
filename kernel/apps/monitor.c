@@ -1,7 +1,13 @@
-// System monitor: CPU, memory, tasks and windows.
+// System monitor: CPU, memory, and everything that runs.
 #include "os.h"
 
-struct monitor { u8 cpu[120]; int n; u32 last_idle, last_tsc, last_ms; int sel; };
+struct monitor { u8 cpu[120]; int n; u32 last_idle, last_tsc, last_ms; int sel, scroll; };
+static bool item(Win *w, int y, int pid, const char *name, u32 us, const char *kind, u32 color) { // was it clicked?
+    struct monitor *m = w->data;
+    bool hit = ui_row(w, 8, y, w->w - 22, 22, m->sel == pid);
+    textf(&w->s, &F_TEXT, 16, y + 2, color, "%5d  %-14s %9u  %s", pid, name, us / 1000, kind);
+    return hit;
+}
 static void mon_draw(Win *w) {
     struct monitor *m = w->data;
     Surf *s = &w->s;
@@ -33,22 +39,32 @@ static void mon_draw(Win *w) {
     y += 42;
     text(s, &F_TEXT, x, y, "  PID  NAME              CPU ms", C_DIM);
     y += 22;
-    int bottom = w->h - 44;
-    bool found = false;
-    for (struct task *t = tasks; t && y < bottom; t = t->next, y += 22) {
-        if (ui_row(w, x - 8, y, cw + 16, 22, m->sel == t->pid)) m->sel = 0;
-        textf(s, &F_TEXT, x, y + 2, C_DIM, "%5d  %-14s %9u  task", t->pid, t->name, t->cpu_us / 1000);
+    int bottom = w->h - 44, rows = nwins;
+    for (struct task *t = tasks; t; t = t->next) rows++;
+    m->scroll = ui_scroll(w, 1, w->w - 10, y, 6, bottom - y, m->scroll - w->wheel * 44, rows * 22);
+    clip_set(s, 0, y, w->w, bottom - y);
+    int top = y;
+    bool inside = w->my >= top && w->my < bottom;
+    Win *window = NULL;
+    struct proc *program = NULL;
+    y -= m->scroll;
+    for (int i = 0; i < nwins; i++, y += 22) {
+        if (y < top - 22 || y > bottom) { if (m->sel == wins[i]->pid) window = wins[i]; continue; }
+        if (item(w, y, wins[i]->pid, wins[i]->app, wins[i]->cpu_us, "window", C_TEXT) && inside) m->sel = wins[i]->pid, w->dirty = true;
+        if (m->sel == wins[i]->pid) window = wins[i];
     }
-    for (int i = 0; i < nwins && y < bottom; i++, y += 22) {
-        if (ui_row(w, x - 8, y, cw + 16, 22, m->sel == wins[i]->pid)) m->sel = wins[i]->pid;
-        found |= m->sel == wins[i]->pid;
-        textf(s, &F_TEXT, x, y + 2, C_TEXT, "%5d  %-14s %9u  window", wins[i]->pid, wins[i]->app, wins[i]->cpu_us / 1000);
-    }
-    fill(s, 0, bottom, w->w, 44, C_BG);
-    if (ui_button(w, x, w->h - 36, "Close window", found) && found)
-        for (int i = 0; i < nwins; i++)
-            if (wins[i]->pid == m->sel) wins[i]->closing = true;
-    if (!found) text(s, &F_TEXT, x + 134, w->h - 31, "Select a window first.", C_DIM);
+    for (int kernel = 0; kernel < 2; kernel++) // programs first
+        for (struct task *t = tasks; t; t = t->next) {
+            if ((t->proc == NULL) != kernel) continue;
+            if (m->sel == t->pid) program = t->proc;
+            if (y >= top - 22 && y <= bottom && item(w, y, t->pid, t->name, t->cpu_us, kernel ? "kernel" : t->proc->stopped ? "stopped" : "program", kernel ? C_DIM : C_TEXT) && inside)
+                m->sel = kernel ? 0 : t->pid, w->dirty = true;
+            y += 22;
+        }
+    clip_reset(s);
+    if (window && ui_button(w, 16, w->h - 36, "Close window", true)) window->closing = true;
+    if (program && ui_button(w, 16, w->h - 36, "Stop program", true)) proc_signal(program, SIG_KILL);
+    if (!window && !program) text(s, &F_TEXT, 16, w->h - 31, "Select a window or a program.", C_DIM);
 }
 static void mon_closed(Win *w) { kfree(w->data); }
 void open_monitor(void) {

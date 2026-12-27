@@ -1,0 +1,9 @@
+title Korobeiniki (Russian folk song)
+tempo 150
+voice lead square 34
+voice bass triangle 50
+voice beat drums 26
+lead: [ e5 b4*.5 c5*.5 d5 c5*.5 b4*.5 | a4 a4*.5 c5*.5 e5 d5*.5 c5*.5 | b4*1.5 c5*.5 d5 e5 | c5 a4 a4*2 ]
+lead: [ -*.5 d5 f5*.5 a5 g5*.5 f5*.5 | e5*1.5 c5*.5 e5 d5*.5 c5*.5 | b4 b4*.5 c5*.5 d5 e5 | c5 a4 a4*2 ]
+bass: =.5 [ [e2 e3]x4 [a2 a3]x4 [g#2 g#3]x4 [a2 a3]x4 ] [ [d2 d3]x4 [c2 c3]x4 [b2 b3]x2 [e2 e3]x2 [a2 a3]x4 ]
+beat: =.5 [ k h s h ]x32

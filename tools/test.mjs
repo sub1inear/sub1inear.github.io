@@ -5,6 +5,7 @@ import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { deflateSync, crc32 } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { fork } from "node:child_process";
+import { availableParallelism } from "node:os";
 
 const root = new URL("..", import.meta.url), at = p => fileURLToPath(new URL(p, root));
 const args = process.argv.slice(2), si = args.indexOf("--shots");
@@ -97,6 +98,26 @@ async function machine(name, w = 1280, h = 720, disk, ip = "192.168.86.100") {
 const ok = (cond, what) => { if (!cond) throw new Error("failed: " + what); };
 const has = (text, part) => ok(text.includes(part), `expected ${JSON.stringify(part)} in ${JSON.stringify(text.slice(0, 300))}`);
 
+async function listen(name) { // a machine with us as its speaker
+  const m = await machine(name), bus = m.vm.bus;
+  const ear = { rate: 0, on: false, heard: [[], []] };
+  let start = 0, total = 0;
+  bus.register("dac-tell-sampling-rate", r => ear.rate = r);
+  bus.register("dac-enable", () => { ear.on = true; start = Date.now(); total = 0; });
+  bus.register("dac-disable", () => ear.on = false);
+  bus.register("dac-send-data", ([l, r]) => { total += l.length; ear.heard[0].push(...l); ear.heard[1].push(...r); });
+  const pump = () => { // as the page does: ask for one more block when little is left
+    if (ear.on && total - (Date.now() - start) * ear.rate / 1000 < 1024) bus.send("dac-request-data");
+    setTimeout(pump, 1);
+  };
+  pump();
+  ear.silence = async () => { await m.until("silence", () => !ear.on, 15000); const h = ear.heard; ear.heard = [[], []]; return h; };
+  await m.ready();
+  m.mouse(5, 5);
+  return [m, ear];
+}
+const loud = a => Math.sqrt(a.reduce((s, v) => s + v * v, 0) / Math.max(a.length, 1));
+
 async function script(name, command, ms = 40000) { // runs a test inside the OS; it says "ok" or what broke
   const m = await machine(name);
   await m.ready();
@@ -156,6 +177,81 @@ const scenarios = {
   shell: () => script("shell", "sh /usr/share/tests/sh.sh"),
   async network() {
     await script("network", "sh /usr/share/tests/net.sh", 60000);
+  },
+  async sound() { // what programs play is what comes out
+    const [m, ear] = await listen("sound");
+    const pitch = a => { // how strong each frequency is
+      let best = 0, at = 0;
+      const n = Math.min(a.length, 16384), from = a.length - n >> 1;
+      for (let f = 100; f < 2000; f += 2) {
+        const c = 2 * Math.cos(2 * Math.PI * f / ear.rate);
+        let p = 0, q = 0;
+        for (let i = 0; i < n; i++) { const t = a[from + i] + c * p - q; q = p; p = t; }
+        const power = p * p + q * q - c * p * q;
+        if (power > best) best = power, at = f;
+      }
+      return at;
+    };
+    const near = (a, b, what) => ok(Math.abs(a - b) <= 4, `${what}: ${a} Hz, not ${b}`);
+    ok(m.log.includes("sound: sb16"), "the card is found");
+    await m.type("printf 'tempo 60\\nvoice a sine 60\\na: a4*2\\n' > a.tune; printf 'tempo 60\\nvoice a sine 60\\na: e5*2\\n' > e.tune\n");
+    await m.type("volume 100; play a.tune\n");
+    await m.until("sound", () => ear.on);
+    const a = await ear.silence();
+    ok(ear.rate === 44100, `rate ${ear.rate}`);
+    near(pitch(a[0]), 440, "a tune");
+    ok(a[0].filter(v => Math.abs(v) > 0.005).length > ear.rate * 1.7, `it lasts ${a[0].length / ear.rate} s`);
+    await m.type("volume 50; play a.tune\n");
+    await m.until("sound", () => ear.on);
+    const quiet = loud((await ear.silence())[0]) / loud(a[0]);
+    ok(quiet > 0.2 && quiet < 0.3, `half volume is ${quiet} as loud`);
+    await m.type("volume 100; play -o a.wav a.tune; play a.wav & play e.tune; wait\n"); // both at once
+    await m.until("sound", () => ear.on);
+    const both = (await ear.silence())[0], n = 32768, from = both.length - n >> 1; // the middle, where both are heard
+    const strength = f => {
+      let c = 0, s = 0;
+      for (let i = 0; i < n; i++) {
+        const v = both[from + i] * (1 - Math.cos(2 * Math.PI * i / n)), at = 2 * Math.PI * f * i / ear.rate;
+        c += v * Math.cos(at), s += v * Math.sin(at);
+      }
+      return Math.hypot(c, s) / n;
+    };
+    ok(strength(440) > 10 * strength(550) && strength(659.26) > 10 * strength(550), `mixed: ${[440, 550, 659.26].map(strength)}`);
+    await m.type("cc -run /usr/share/tests/wav.c b.wav; play b.wav\n");
+    await m.until("sound", () => ear.on);
+    const wav = await ear.silence();
+    near(pitch(wav[0]), 1000, "a WAV file");
+    ok(loud(wav[0]) > 0.3 && loud(wav[1]) < 0.001, "left and right");
+    ok(!m.log.includes("panic"), "no panic");
+  },
+  async music() { // the tunes, and the app that plays them
+    const [m, ear] = await listen("music");
+    const mark = m.sent.length; // everything in ~/Music makes sense to it
+    await m.type("(for f in ~/Music/* /usr/share/sounds/*; do play -o /tmp/x.wav \"$f\" > /dev/null || echo bad; done; echo x > bad.tune; play bad.tune) > /tmp/r 2>&1; host /tmp/r\n");
+    await m.until("the tunes", () => m.sent.length > mark, 40000);
+    ok(m.sent[mark] === "file play: bad.tune: line 1 makes no sense", m.sent[mark]);
+    m.host("music"); // the app: play, pause, go on
+    await sleep(500);
+    await m.type(" ");
+    await m.until("music", () => ear.on);
+    await sleep(1500);
+    m.shot("music");
+    ok(loud(ear.heard[0].slice(-20000)) > 0.02, "the app plays");
+    await m.type(" ");
+    await ear.silence();
+    await sleep(500);
+    ok(!ear.on, "paused");
+    await m.type(" ");
+    await m.until("music again", () => ear.on, 5000);
+    await m.scan(0x01, 0x81);
+    await ear.silence();
+    m.host("settings");
+    await sleep(300);
+    await m.scan(0xe0, 0x50, 0xe0, 0xd0);
+    await m.scan(0xe0, 0x50, 0xe0, 0xd0);
+    await sleep(300);
+    m.shot("settings");
+    ok(!m.log.includes("panic"), "no panic");
   },
   async cable() { // two machines on a bad cable: every tenth packet gets lost
     const [a, b] = await Promise.all([machine("cable-a"), machine("cable-b", 1280, 720, undefined, "192.168.86.101")]);
@@ -616,7 +712,7 @@ const scenarios = {
     await sleep(1500);
     m.shot("reset");
     const after = await ask("{ cat keep.txt; ls Desktop | grep -c app; ls .settings 2>&1 | grep -c No; }");
-    ok(after === "mine\n15\n1", "reset keeps files and brings icons back: " + after);
+    ok(after === "mine\n16\n1", "reset keeps files and brings icons back: " + after);
     ok(!m.log.includes("panic"), "no panic");
   },
   async phone() {
@@ -657,10 +753,14 @@ if (args[0] === "--one") {
   catch (e) { report(false, `: ${e.message}`); }
 } else {
   const names = args.length ? args : Object.keys(scenarios);
-  const passed = await Promise.all(names.map(n => new Promise(done => {
+  const run = n => new Promise(done => {
     const child = fork(fileURLToPath(import.meta.url), ["--one", n, ...(shots ? ["--shots", shots] : [])]);
     child.on("message", ({ pass, text }) => { console.log(text); child.kill(); done(pass); });
     child.on("exit", () => done(false));
-  })));
+  });
+  // Each machine keeps a core or two busy, and timing matters: a crowded computer fails good tests.
+  const waiting = [...names], passed = [];
+  const lane = async () => { while (waiting.length) passed.push(await run(waiting.pop())); };
+  await Promise.all(Array.from({ length: Math.max(4, availableParallelism() * 0.6 | 0) }, lane));
   process.exitCode = passed.every(Boolean) ? 0 : 1;
 }

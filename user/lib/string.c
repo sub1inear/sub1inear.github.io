@@ -104,7 +104,7 @@ char *strerror(int e) {
         {0, "No error"}, {EPERM, "Not permitted"}, {ENOENT, "No such file or directory"}, {ESRCH, "No such process"},
         {EINTR, "Interrupted"}, {EIO, "Input/output error"}, {E2BIG, "Arguments too long"}, {ENOEXEC, "Not a program"},
         {EBADF, "Bad file descriptor"}, {ECHILD, "No child processes"}, {EAGAIN, "Try again"}, {ENOMEM, "Out of memory"},
-        {EACCES, "Permission denied"}, {EFAULT, "Bad address"}, {EEXIST, "File exists"}, {ENOTDIR, "Not a directory"},
+        {EACCES, "Permission denied"}, {EFAULT, "Bad address"}, {EEXIST, "File exists"}, {ENODEV, "No such device"}, {ENOTDIR, "Not a directory"},
         {EISDIR, "Is a directory"}, {EINVAL, "Invalid argument"}, {EMFILE, "Too many open files"}, {ENOTTY, "Not a terminal"},
         {ENOSPC, "No space left"}, {ESPIPE, "Cannot seek"}, {EROFS, "Read-only file"}, {EPIPE, "Broken pipe"},
         {EDOM, "Argument out of domain"}, {ERANGE, "Result out of range"}, {ENAMETOOLONG, "Name too long"},

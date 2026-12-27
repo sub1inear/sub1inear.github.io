@@ -109,10 +109,15 @@ async function start() {
     disable_mouse: true,
     // A network card whose router is this page: names go to a DNS server over HTTPS, port 80 to fetch().
     net_device: { relay_url: "fetch", dns_method: "doh" },
-    disable_speaker: true,
     fastboot: true,
     autostart: true,
   });
+  // Browsers keep pages silent until someone clicks or types.
+  const wake = () => {
+    const audio = emulator.speaker_adapter?.audio_context;
+    if (audio?.state === "suspended") audio.resume();
+  };
+  for (const type of ["pointerdown", "keydown", "touchend"]) addEventListener(type, wake, { capture: true, passive: true });
   emulator.add_listener("download-progress", e => {
     if (e.total) $("fill").style.width = 100 * (e.file_index + e.loaded / e.total) / e.file_count + "%";
   });

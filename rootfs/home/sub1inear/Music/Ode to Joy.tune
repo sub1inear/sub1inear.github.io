@@ -1,0 +1,13 @@
+title Ode to Joy (Beethoven)
+tempo 132
+voice lead piano 60
+voice harmony organ 14
+voice bass triangle 40
+lead: e5 e5 f5 g5 | g5 f5 e5 d5 | c5 c5 d5 e5 | e5*1.5 d5*.5 d5*2
+lead: e5 e5 f5 g5 | g5 f5 e5 d5 | c5 c5 d5 e5 | d5*1.5 c5*.5 c5*2
+lead: d5 d5 e5 c5 | d5 e5*.5 f5*.5 e5 c5 | d5 e5*.5 f5*.5 e5 d5 | c5 d5 g4*2
+lead: e5 e5 f5 g5 | g5 f5 e5 d5 | c5 c5 d5 e5 | d5*1.5 c5*.5 c5*2
+harmony: =4 c4+e4+g4 g3+b3+d4 a3+c4+e4 g3+b3+d4 c4+e4+g4 g3+b3+d4 a3+c4+e4 g3+b3+d4*2 c4+e4+g4*2
+harmony: g3+b3+d4 g3+b3+d4 g3+b3+d4 c4+e4+g4*2 g3+b3+d4*2 c4+e4+g4 g3+b3+d4 a3+c4+e4 g3+b3+d4*2 c4+e4+g4*2
+bass: =2 c3 g2 g2 b2 a2 e2 g2 g2 | c3 g2 g2 b2 a2 e2 g2 c3
+bass: g2 g2 g2 c3 g2 b2 c3 g2 | c3 g2 g2 b2 a2 e2 g2 c3

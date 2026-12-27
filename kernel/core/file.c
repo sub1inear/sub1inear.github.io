@@ -27,6 +27,11 @@ struct file *file_sock(struct sock *s) {
     f->sock = s;
     return f;
 }
+struct file *file_audio(int pid) {
+    struct file *f = file_new(F_AUDIO, OPEN_WRITE);
+    f->voice = audio_open(pid);
+    return f;
+}
 void file_pipe(struct file *ends[2]) {
     struct pipe *p = kmalloc(sizeof *p);
     p->readers = p->writers = 1;
@@ -43,6 +48,7 @@ void file_close(struct file *f) {
     if (f->type == F_NODE) fs_unref(f->node);
     else if (f->type == F_TTY) term_unref(f->term);
     else if (f->type == F_SOCK) sock_close(f->sock);
+    else if (f->type == F_AUDIO) audio_close(f->voice);
     else {
         struct pipe *p = f->pipe;
         if (f->flags & OPEN_WRITE) p->writers--;
@@ -102,6 +108,7 @@ int file_write(struct file *f, const void *b, u32 n) {
     if (!n) return 0;
     if (f->type == F_PIPE) return pipe_write(f->pipe, b, n);
     if (f->type == F_SOCK) return sock_send(f->sock, b, n, NULL);
+    if (f->type == F_AUDIO) return audio_write(f->voice, b, n);
     if (f->type == F_TTY) {
         if (!f->term->win) return -E_IO;
         term_write(f->term, b, n);

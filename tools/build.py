@@ -23,7 +23,7 @@ def git(*args):
 # ---- fonts ------------------------------------------------------------------
 ASCII = "".join(map(chr, range(32, 127)))
 # Order matters: glyph numbers continue after ASCII. Mirrored in fonts.h.
-EXTRA = "²√→←↑↓✓✗•·–—‘’“”…█▌░▒▓─│┌┐└┘├┤┬┴┼▲▼●○×≤≥∞□≈⋮⌂"
+EXTRA = "²√→←↑↓✓✗•·–—‘’“”…█▌░▒▓─│┌┐└┘├┤┬┴┼▲▼●○×≤≥∞□≈⋮⌂üäößéèàçñ♪"
 FONTS = [("Regular", 8, 18, 13.34), ("Bold", 8, 18, 13.34), ("Bold", 12, 26, 20)]  # text, bold, heading
 SCALES = [4, 5, 6, 7, 8, 10, 12]  # quarters: 100% to 300%, also in web/index.html
 
