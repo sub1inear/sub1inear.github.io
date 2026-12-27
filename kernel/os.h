@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "abi.h"
 
 typedef uint8_t u8;
 typedef uint16_t u16;
@@ -44,12 +45,28 @@ int isqrt(int v);
 
 // ---------------------------------------------------------------- core/mem.c
 void mem_init(u32 start, u32 end);
-void *kmalloc(u32 n); // zeroed
+void *kmalloc(u32 n);     // zeroed; panics when memory runs out
+void *kmalloc_try(u32 n); // the same, but may return NULL
 void *krealloc(void *p, u32 n);
 void kfree(void *p);
 u32 mem_total(void), mem_used(void);
 
+// ---------------------------------------------------------------- core/vm.c
+void vm_init(u32 start, u32 end); // the RAM that programs may use
+u32 vm_total(void), vm_available(void);
+u32 *vm_new(void); // NULL when out of memory
+void vm_free(u32 *pd);
+u32 *vm_fork(u32 *pd);
+void vm_use(u32 *pd); // NULL: the kernel's own
+bool vm_touch(u32 *pd, u32 a, bool write, bool add);
+bool vm_store(u32 *pd, u32 a, const void *src, u32 n);
+void vm_protect(u32 *pd, u32 a, u32 end), vm_unmap(u32 *pd, u32 a, u32 end);
+
 // ---------------------------------------------------------------- core/cpu.c
+struct regs { // as entry.S leaves them on the stack; the last two only from user mode
+    u32 cr2, es, ds, edi, esi, ebp, esp, ebx, edx, ecx, eax, vec, err, eip, cs, eflags, uesp, uss;
+};
+void cpu_kernel_stack(u32 top); // where to go on the next entry from user mode
 struct bootinfo {
     u32 mmap_count, width, height, pitch, fb, want_w, want_h, want_scale;
 };
@@ -105,6 +122,8 @@ struct task {
     void (*fn)(void *);
     void *arg;
     bool kill;
+    void *chan;        // what a blocked task waits for
+    struct proc *proc; // NULL for the kernel's own tasks
     struct task *next;
 };
 extern struct task *current, *tasks;
@@ -112,10 +131,12 @@ extern u32 idle_us;
 int new_pid(void);
 void task_init(void);
 struct task *task_spawn(const char *name, void (*fn)(void *), void *arg);
+struct task *task_spawn_user(const char *name, struct regs *r, struct proc *p);
 void yield(void);
 void sleep_ms(u32 ms);
 void task_block(void);
 void task_wake(struct task *t);
+void wakeup(void *chan); // everyone who waits for it
 void task_exit(void) __attribute__((noreturn));
 u32 tsc_us(u32 delta);
 
@@ -128,6 +149,8 @@ struct node {
     u8 *data;
     u32 size, cap; // cap == 0: data lives in the kernel image, copy on write
     u32 mtime;
+    int refs;  // open files and working directories; the last one frees a removed node
+    bool gone; // removed
     int (*gen)(char *buf, int cap); // /proc-style generated file
 };
 extern struct node *fs_root;
@@ -136,10 +159,58 @@ struct node *fs_child(struct node *dir, const char *name);
 struct node *fs_find(struct node *cwd, const char *path);
 struct node *fs_create(struct node *cwd, const char *path, bool dir); // or existing
 bool fs_write(struct node *n, const void *data, u32 len, bool append);
+bool fs_write_at(struct node *n, u32 off, const void *data, u32 len);
 void fs_remove(struct node *n);
+struct node *fs_ref(struct node *n);
+void fs_unref(struct node *n);
 bool fs_move(struct node *n, struct node *dir, const char *name);
 char *fs_read(struct node *n, u32 *len); // kmalloc'd, NUL-terminated
 void fs_path(struct node *n, char *buf, int cap);
+
+// ---------------------------------------------------------------- core/file.c
+enum { F_NODE, F_PIPE, F_TTY };
+#define E_RESTART 512 // inside the kernel: a signal came first, repeat the call after it
+struct file {
+    int type, refs, flags;
+    u32 off, size;
+    char *text; // contents of a generated file
+    struct node *node;
+    struct pipe *pipe;
+    struct term *term;
+};
+struct file *file_node(struct node *n, int flags), *file_tty(struct term *t), *file_ref(struct file *f);
+void file_pipe(struct file *ends[2]); // read, write
+void file_close(struct file *f);
+int file_read(struct file *f, void *b, u32 n), file_write(struct file *f, const void *b, u32 n);
+int file_seek(struct file *f, int off, int whence);
+
+// ---------------------------------------------------------------- core/proc.c
+#define NFILES 32
+struct proc {
+    int pid, ppid, pgid; // ppid: 0 if nobody waits for it, -1 if the kernel does
+    char name[20];
+    struct task *task;
+    u32 *pd, base, brk0, brk; // memory from base to brk appears when touched
+    struct file *fd[NFILES];
+    u32 cloexec;
+    struct node *cwd;
+    struct term *tty;
+    u32 pending, blocked, handler[SIG_COUNT], restorer; // handler: 0 default, 1 ignore
+    bool stopped, stop_seen, zombie;
+    int status;
+    u8 fpu[108];
+    struct proc *next;
+};
+void proc_init(void);
+void proc_enter(struct regs *r);
+bool proc_fault(struct proc *p, u32 a, bool write);
+struct proc *proc_spawn(struct node *n, int argc, char **argv, struct node *cwd, struct term *tty, struct file *fds[3], int *err);
+int proc_wait(struct proc *p); // only for what proc_spawn returned
+struct proc *proc_next(struct proc *p);
+void proc_signal(struct proc *p, int sig);
+int proc_signal_group(int pgid, int sig);
+void proc_hangup(struct term *t);
+bool wait_on(void *chan);
 
 // ---------------------------------------------------------------- gui/gfx.c
 typedef struct {
@@ -264,10 +335,17 @@ struct term {
     int fg, bold, esc, escn, escv[4];
     int keys[64], kr, kw;
     bool interrupt;
+    int refs, fgpg; // fgpg: the process group that has the keyboard, or 0
+    bool raw, eof;
+    char line[512]; // being typed up to len, then waiting to be read up to ready
+    int len, ready, taken;
 };
 struct term *term_open(int cols, int rows, const char *first_command);
 void term_write(struct term *t, const char *s, int n);
 int term_getkey(struct term *t);
+int term_read(struct term *t, char *b, int n); // for programs
+struct term *term_ref(struct term *t);
+void term_unref(struct term *t);
 void term_clear(struct term *t);
 void shell_task(void *term);
 void shell_host(const char *cmd); // run without a terminal

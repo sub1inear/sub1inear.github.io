@@ -34,13 +34,31 @@ isr_stubs:
     jmp isr_common
 .endr
 
+.global isr_syscall
+isr_syscall:
+    push $0
+    push $128
+    jmp isr_common
+
 .balign 16
 isr_common:
     pusha
+    push %ds
+    push %es
+    mov %cr2, %eax
+    push %eax
+    mov $16, %eax
+    mov %eax, %ds
+    mov %eax, %es
     cld
     push %esp
     call isr_dispatch
     add $4, %esp
+.global isr_return
+isr_return:                    # new processes start here, on a made-up frame
+    add $4, %esp
+    pop %es
+    pop %ds
     popa
     add $8, %esp
     iret

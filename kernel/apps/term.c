@@ -31,6 +31,7 @@ static void sgr(struct term *t) {
     }
 }
 void term_write(struct term *t, const char *s, int n) {
+    if (!t->win) return;
     for (const char *end = s + n; s < end;) {
         if (t->esc) {
             char c = *s++;
@@ -52,6 +53,7 @@ void term_write(struct term *t, const char *s, int n) {
         case '\033': t->esc = 1; s++; continue;
         case '\n': newline(t); s++; continue;
         case '\r': t->cx = 0; s++; continue;
+        case '\b': t->cx = MAX(0, t->cx - 1); s++; continue;
         case '\t':
             do term_write(t, " ", 1); while (t->cx & 7);
             s++;
@@ -67,6 +69,60 @@ int term_getkey(struct term *t) {
         if (current->kill) task_exit();
         if (t->kr != t->kw) return t->keys[t->kr++ % LEN(t->keys)];
         task_block();
+    }
+}
+
+struct term *term_ref(struct term *t) {
+    if (t) t->refs++;
+    return t;
+}
+void term_unref(struct term *t) {
+    if (t && !--t->refs) kfree(t);
+}
+
+// What a key looks like to a program.
+static int key_bytes(int k, char *b) {
+    static const char *const seq[] = {"\033[A", "\033[B", "\033[D", "\033[C", "\033[H", "\033[F", "\033[5~", "\033[6~", "\033[3~"};
+    if (k >= K_UP && k <= K_DEL) {
+        strlcpy(b, seq[k - K_UP], 8);
+        return strlen(b);
+    }
+    *b = k & K_CTRL ? k & 31 : k;
+    return 1;
+}
+int term_read(struct term *t, char *b, int n) {
+    for (;;) {
+        struct proc *p = current->proc;
+        if (!t->win) return 0;
+        if (p && t->fgpg && p->pgid != t->fgpg) { // the keyboard is someone else's
+            proc_signal_group(p->pgid, SIG_STOP);
+            return -E_RESTART;
+        }
+        if (t->taken < t->ready) {
+            n = MIN(n, t->ready - t->taken);
+            memcpy(b, t->line + t->taken, n);
+            t->taken += n;
+            if (t->taken == t->ready) t->taken = t->ready = t->len = 0;
+            return n;
+        }
+        if (t->eof) {
+            t->eof = false;
+            return 0;
+        }
+        if (t->kr == t->kw) {
+            if (!wait_on(t)) return -E_RESTART;
+            continue;
+        }
+        int k = t->keys[t->kr++ % LEN(t->keys)];
+        if (t->raw) t->ready = key_bytes(k, t->line);
+        else if (k == '\b') {
+            if (t->len) t->len--, term_write(t, "\b \b", 3);
+        } else if (k == (K_CTRL | 'd')) t->ready = t->len, t->eof = !t->len;
+        else if (k == '\n' || ((k == '\t' || (k >= 32 && k < 127)) && t->len < LEN(t->line) - 1)) {
+            t->line[t->len++] = k;
+            term_write(t, &t->line[t->len - 1], 1);
+            if (k == '\n') t->ready = t->len;
+        }
     }
 }
 
@@ -138,8 +194,18 @@ static void key(Win *w, int k) {
     if (k == K_PGDN) { t->scroll -= t->rows / 2; return; }
     t->scroll = 0;
     if (k == (K_CTRL | 'c')) t->interrupt = true;
+    int sig = !t->fgpg || t->raw ? 0 : k == (K_CTRL | 'c') ? SIG_INT : k == (K_CTRL | 'z') ? SIG_TSTP
+              : k == (K_CTRL | '|') ? SIG_QUIT : 0; // backslash; ctrl folds it to |
+    if (sig) {
+        t->kr = t->kw;
+        t->len = 0;
+        term_write(t, sig == SIG_INT ? "^C\n" : sig == SIG_TSTP ? "^Z\n" : "^\\\n", 3);
+        proc_signal_group(t->fgpg, sig);
+        return;
+    }
     if (t->kw - t->kr < LEN(t->keys)) t->keys[t->kw++ % LEN(t->keys)] = k;
     task_wake(t->task);
+    wakeup(t);
 }
 static void closed(Win *w) { // the shell task frees the terminal on its way out
     struct term *t = w->data;
@@ -147,12 +213,16 @@ static void closed(Win *w) { // the shell task frees the terminal on its way out
     t->task->state = T_DEAD;
     kfree(t->cells);
     kfree(t->shown);
-    kfree(t);
+    t->win = NULL;
+    proc_hangup(t);
+    wakeup(t);
+    term_unref(t);
 }
 struct term *term_open(int cols, int rows, const char *first_command) {
     Win *w = win_new("term", "shell", cols * CW + 2 * PAD + 8, rows * CH + 2 * PAD, draw);
     if (!w) return NULL;
     struct term *t = kmalloc(sizeof *t);
+    t->refs = 1;
     w->data = t;
     w->key = key;
     w->resized = resize;

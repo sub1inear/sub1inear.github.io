@@ -135,6 +135,16 @@ const scenarios = {
   },
   shell1: () => commands("shell1", 0),
   shell2: () => commands("shell2", 1),
+  async kernel() { // processes, memory protection, signals, pipes and files
+    const m = await machine("kernel");
+    await m.ready();
+    const mark = m.sent.length;
+    await m.type("ktest > /tmp/k\nhost /tmp/k\n");
+    await m.until("kernel tests", () => m.sent.length > mark, 60000);
+    ok(m.sent[mark] === "file ok", m.sent[mark]);
+    await m.type("ktest 7 && echo bad > /tmp/x || true\n"); // a second run, with another exit code
+    ok(!m.log.includes("panic"), "no panic");
+  },
   async terminal() { // editing, completion, history and scripts, by keyboard
     const m = await machine("terminal");
     await m.ready();

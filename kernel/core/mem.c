@@ -16,7 +16,8 @@ void mem_init(u32 start, u32 end) {
     *heap = (struct block){(end - start - sizeof *heap) & ~15u, 0, NULL, NULL};
     total = heap->size;
 }
-void *kmalloc(u32 n) {
+void *kmalloc_try(u32 n) {
+    if (n > total) return NULL;
     n = MAX(16u, (n + 15) & ~15u);
     for (struct block *b = heap; b; b = b->next) {
         if (b->used || b->size < n) continue;
@@ -31,8 +32,12 @@ void *kmalloc(u32 n) {
         used += b->size;
         return memset(b + 1, 0, b->size);
     }
-    __asm__ volatile("int $4"); // out of memory: shows the panic screen
     return NULL;
+}
+void *kmalloc(u32 n) {
+    void *p = kmalloc_try(n);
+    if (!p) __asm__ volatile("int $4"); // out of memory: shows the panic screen
+    return p;
 }
 static void merge_next(struct block *b) {
     struct block *n = b->next;

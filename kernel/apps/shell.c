@@ -658,6 +658,43 @@ static const char *parse(const char *p, char *buf, char *end, char **argv, int *
         else if (*argc < 31) argv[(*argc)++] = word;
     }
 }
+static struct node *find_program(struct sh *s, const char *name) {
+    char path[64];
+    if (strchr(name, '/')) return fs_find(s->cwd, name);
+    snprintf(path, sizeof path, "/bin/%s", name);
+    return fs_find(NULL, path);
+}
+static int run_program(struct sh *s, struct node *n, int argc, char **argv) {
+    struct file *fds[3], *out[2] = {NULL, NULL}, *tty;
+    struct node *input = NULL;
+    int err;
+    if (!s->t) return 1; // the window manager runs these, and must not wait
+    tty = file_tty(s->t);
+    if (s->in) { // a file without a name
+        input = kmalloc(sizeof *input);
+        input->gone = true;
+        fs_write(input, s->in, strlen(s->in), false);
+    }
+    if (s->out) file_pipe(out);
+    fds[0] = input ? file_node(input, OPEN_READ) : file_ref(tty);
+    fds[1] = file_ref(out[1] ? out[1] : tty);
+    fds[2] = tty;
+    struct proc *p = proc_spawn(n, argc, argv, s->cwd, s->t, fds, &err);
+    if (p) s->t->fgpg = p->pid;
+    for (int i = 0; i < 3; i++) file_close(fds[i]);
+    file_close(out[1]);
+    if (p && out[0]) {
+        char b[512];
+        for (int k; (k = file_read(out[0], b, sizeof b)) > 0;) put(s, b, k);
+    }
+    file_close(out[0]);
+    if (!p) return fail(s, "%s: cannot run (error %d)", argv[0], -err);
+    int status = proc_wait(p), sig = status & 127;
+    s->t->fgpg = 0;
+    s->t->raw = false;
+    if (sig && sig != SIG_INT && sig != SIG_PIPE) fail(s, "%s: killed by signal %d", argv[0], sig);
+    return sig ? 128 + sig : status >> 8;
+}
 static int run_line(struct sh *s, const char *p) {
     int rc = 0;
     char *outer_in = s->in, *outer_out = s->out;
@@ -673,7 +710,9 @@ static int run_line(struct sh *s, const char *p) {
             const struct cmd *c = lookup(argv[0]);
             bool capture = redir || op == OP_PIPE;
             if (capture) s->out = kmalloc(1), s->out_len = 0;
+            struct node *prog = c ? NULL : find_program(s, argv[0]);
             if (c) rc = c->fn(s, argc, argv);
+            else if (prog) rc = run_program(s, prog, argc, argv);
             else rc = fail(s, "%s: command not found", argv[0]);
             if (redir) {
                 struct node *n = fs_create(s->cwd, redir, false);

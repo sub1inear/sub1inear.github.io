@@ -53,9 +53,13 @@ void kmain(void) {
     klog(OS_NAME " " OS_VERSION " i686");
     klog("cpu: %s, %u MHz", cpu_vendor(), cpu_mhz);
     u32 top = find_memory();
-    mem_init((u32)__kernel_end, top);
-    klog("memory: %u MiB, kernel image %u KiB", top >> 20, ((u32)__kernel_end - 0x100000) / 1024);
+    u32 pool = top - MIN(top / 4, 128u << 20); // the rest is for programs
+    mem_init((u32)__kernel_end, pool);
+    vm_init(pool, top);
+    klog("memory: %u MiB, %u MiB for programs, kernel image %u KiB", top >> 20, vm_total() >> 20,
+         ((u32)__kernel_end - 0x100000) / 1024);
     task_init();
+    proc_init();
     fs_init();
     gfx_init();
     input_init();

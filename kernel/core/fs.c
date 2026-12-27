@@ -47,7 +47,7 @@ static struct node *walk(struct node *cwd, const char *path, bool create, bool d
     while (*path) {
         while (*path == '/') path++;
         if (!*path) break;
-        if (!n || !n->dir) return NULL;
+        if (!n || !n->dir || n->gone) return NULL;
         char part[48];
         int len = 0;
         for (; *path && *path != '/'; path++) {
@@ -78,28 +78,50 @@ static struct node *walk(struct node *cwd, const char *path, bool create, bool d
 struct node *fs_find(struct node *cwd, const char *path) { return walk(cwd, path, false, false); }
 struct node *fs_create(struct node *cwd, const char *path, bool dir) { return walk(cwd, path, true, dir); }
 
-bool fs_write(struct node *n, const void *data, u32 len, bool append) {
-    if (n->dir || n->gen) return false;
-    u32 base = append ? n->size : 0, need = base + len;
-    if (need > n->cap || !n->cap) {
-        u32 cap = MAX(need * 2, 64u);
-        u8 *d = kmalloc(cap);
-        if (base) memcpy(d, n->data, base);
+// Writing past the end fills the gap with zeros. False if there is no room.
+bool fs_write_at(struct node *n, u32 off, const void *data, u32 len) {
+    u32 need = off + len;
+    if (n->dir || n->gen || need < off) return false;
+    if (need > n->cap) { // also the first write to a file from the kernel image
+        u32 cap = MAX(MAX(need, n->size) + need / 2, 64u);
+        u8 *d = cap < need || cap + (8 << 20) > mem_total() - mem_used() ? NULL : kmalloc_try(cap);
+        if (!d) return false;
+        memcpy(d, n->data, n->size);
         if (n->cap) kfree(n->data);
         n->data = d;
         n->cap = cap;
     }
-    memcpy(n->data + base, data, len);
-    n->size = need;
+    if (off > n->size) memset(n->data + n->size, 0, off - n->size);
+    memcpy(n->data + off, data, len);
+    n->size = MAX(n->size, need);
     n->mtime = now_epoch();
     return true;
 }
-void fs_remove(struct node *n) {
-    while (n->nkids) fs_remove(n->kids[n->nkids - 1]);
-    detach(n);
+bool fs_write(struct node *n, const void *data, u32 len, bool append) {
+    if (n->dir || n->gen) return false;
+    if (!append) n->size = 0;
+    return fs_write_at(n, n->size, data, len);
+}
+struct node *fs_ref(struct node *n) {
+    n->refs++;
+    return n;
+}
+static void release(struct node *n) {
+    if (!n->gone || n->refs) return;
     if (n->cap) kfree(n->data);
     kfree(n->kids);
     kfree(n);
+}
+void fs_unref(struct node *n) {
+    n->refs--;
+    release(n);
+}
+void fs_remove(struct node *n) {
+    while (n->nkids) fs_remove(n->kids[n->nkids - 1]);
+    if (n->parent) detach(n);
+    n->parent = NULL;
+    n->gone = true;
+    release(n);
 }
 bool fs_move(struct node *n, struct node *dir, const char *name) {
     for (struct node *p = dir; p; p = p->parent)
@@ -120,7 +142,7 @@ char *fs_read(struct node *n, u32 *len) {
     return b;
 }
 void fs_path(struct node *n, char *buf, int cap) {
-    if (n == fs_root) { strlcpy(buf, "/", cap); return; }
+    if (!n->parent) { strlcpy(buf, n == fs_root ? "/" : "(removed)", cap); return; }
     char up[256] = "";
     if (n->parent != fs_root) fs_path(n->parent, up, sizeof up);
     snprintf(buf, cap, "%s/%s", up, n->name);
@@ -128,8 +150,9 @@ void fs_path(struct node *n, char *buf, int cap) {
 
 // ---- /proc --------------------------------------------------------------
 static int gen_meminfo(char *b, int cap) {
-    return snprintf(b, cap, "MemTotal: %8u kB\nMemUsed:  %8u kB\nMemFree:  %8u kB\n", mem_total() / 1024,
-                    mem_used() / 1024, (mem_total() - mem_used()) / 1024);
+    return snprintf(b, cap, "MemTotal: %8u kB\nMemUsed:  %8u kB\nMemFree:  %8u kB\nProgMem:  %8u kB\nProgFree: %8u kB\n",
+                    mem_total() / 1024, mem_used() / 1024, (mem_total() - mem_used()) / 1024, vm_total() / 1024,
+                    vm_available() / 1024);
 }
 static int gen_uptime(char *b, int cap) {
     return snprintf(b, cap, "%u.%02u\n", ticks_ms / 1000, ticks_ms % 1000 / 10);

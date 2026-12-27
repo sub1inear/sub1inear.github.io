@@ -3,11 +3,12 @@
 
 #define COM1 0x3f8
 struct __attribute__((packed)) table_ptr { u16 limit; u32 base; };
-struct regs { u32 edi, esi, ebp, esp, ebx, edx, ecx, eax, vec, err, eip, cs, eflags; };
 
-static u64 gdt[] = {0, 0x00cf9a000000ffff, 0x00cf92000000ffff};
-static u64 idt[48];
-extern u8 isr_stubs[];
+// Code and data for the kernel, the same for programs, and the task segment.
+static u64 gdt[] = {0, 0x00cf9a000000ffff, 0x00cf92000000ffff, 0x00cffa000000ffff, 0x00cff2000000ffff, 0};
+static u32 tss[26];
+static u64 idt[129];
+extern u8 isr_stubs[], isr_syscall[];
 volatile u32 ticks_ms;
 u32 cpu_mhz;
 static u32 cycles_per_ms, last_tsc;
@@ -160,7 +161,7 @@ static void panic(struct regs *r) {
               r->vec < (u32)LEN(names) ? names[r->vec] : "unknown exception", current ? current->pid : 0,
               current ? current->name : "none");
         y += 36;
-        textf(&back, &F_TEXT, x, y, C_DIM, "eip %08x  err %08x  flags %08x", r->eip, r->err, r->eflags);
+        textf(&back, &F_TEXT, x, y, C_DIM, "eip %08x  err %08x  flags %08x  cr2 %08x", r->eip, r->err, r->eflags, r->cr2);
         textf(&back, &F_TEXT, x, y + 20, C_DIM, "eax %08x  ebx %08x  ecx %08x", r->eax, r->ebx, r->ecx);
         textf(&back, &F_TEXT, x, y + 40, C_DIM, "edx %08x  esi %08x  edi %08x", r->edx, r->esi, r->edi);
         text(&back, &F_TEXT, x, y + 84, "Press any key to reboot.", C_ORANGE);
@@ -191,9 +192,7 @@ static void clock_init(void) {
     cycles_per_ms = MAX(1u, (last_tsc - start) / 20);
     cpu_mhz = MAX(1u, cycles_per_ms / 1000);
 }
-void isr_dispatch(struct regs *r) {
-    if (r->vec < 32) panic(r);
-    int irq = r->vec - 32;
+static void on_irq(int irq) {
     clock_update();
     if (irq == 1 || irq == 12) {
         u8 st;
@@ -206,14 +205,29 @@ void isr_dispatch(struct regs *r) {
     if (irq >= 8) outb(0xa0, 0x20);
     outb(0x20, 0x20);
 }
+void isr_dispatch(struct regs *r) {
+    if (r->vec >= 32 && r->vec < 48) on_irq(r->vec - 32);
+    if (r->cs & 3) proc_enter(r);
+    else if (r->vec == 14 && current && current->proc && proc_fault(current->proc, r->cr2, r->err & 2)) return;
+    else if (r->vec == 16) __asm__ volatile("fnclex"); // left over from a program
+    else if (r->vec < 32) panic(r);
+}
+void cpu_kernel_stack(u32 top) { tss[1] = top; }
 void cpu_init(void) {
+    u32 base = (u32)tss;
+    tss[2] = 16;
+    tss[25] = sizeof tss << 16; // no port permissions
+    gdt[5] = (u64)(base >> 24) << 56 | (u64)0x89 << 40 | (u64)(base & 0xffffff) << 16 | (sizeof tss - 1);
     struct table_ptr p = {sizeof gdt - 1, (u32)gdt};
     __asm__ volatile("lgdt %0; ljmp $8, $1f; 1: mov %1, %%ds; mov %1, %%es; mov %1, %%ss" ::"m"(p), "r"(16));
     for (int i = 0; i < 48; i++) {
         u32 a = (u32)isr_stubs + 16 * i;
         idt[i] = (u64)((a & 0xffff0000) | 0x8e00) << 32 | 8 << 16 | (a & 0xffff);
     }
+    u32 call = (u32)isr_syscall;
+    idt[128] = (u64)((call & 0xffff0000) | 0xee00) << 32 | 8 << 16 | (call & 0xffff); // open to programs
     p = (struct table_ptr){sizeof idt - 1, (u32)idt};
+    __asm__ volatile("ltr %w0" ::"r"(0x28));
     __asm__ volatile("lidt %0" ::"m"(p));
 
     // PIC: move IRQs to vectors 32-47; allow timer, keyboard, cascade, COM1, mouse.

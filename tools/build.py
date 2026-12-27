@@ -114,6 +114,8 @@ def build_rootfs(posts):
     for p in sorted((ROOT / "rootfs").rglob("*")):
         if p.is_file():
             files["/" + p.relative_to(ROOT / "rootfs").as_posix()] = (now, p.read_text(encoding="utf-8").encode())
+    for program in (OUT / "bin").iterdir():
+        files[f"/bin/{program.name}"] = (now, program.read_bytes())
     for post in posts:
         stamp = calendar.timegm(time.strptime(post["date"], "%Y-%m-%d"))
         files[f"{HOME}/blog/{post['date']}-{post['slug']}.md"] = (stamp, post["text"].encode())
@@ -137,12 +139,29 @@ def run(*cmd):
     tool = shutil.which(cmd[0]) or sys.exit(f"{cmd[0]} is not installed")
     subprocess.run([tool, *map(str, cmd[1:])], check=True)
 
-def build_image():
-    sources = sorted((ROOT / "kernel").rglob("*.[cS]"))
-    objects = [OUT / (s.name + ".o") for s in sources]
-    compile_ = lambda pair: run("clang", *CFLAGS, f"-I{ROOT / 'kernel'}", f"-I{OUT}", f"-Wa,-I{OUT}", "-c", pair[0], "-o", pair[1])
+def compile_all(sources, folder, *flags):
+    """Compiles in parallel and returns the object files."""
+    folder.mkdir(parents=True, exist_ok=True)
+    objects = [folder / (s.name + ".o") for s in sources]
     with ThreadPoolExecutor() as pool:
-        list(pool.map(compile_, zip(sources, objects)))
+        list(pool.map(lambda s, o: run("clang", *CFLAGS, *flags, "-c", s, "-o", o), sources, objects))
+    return objects
+
+def build_programs():
+    """user/bin/NAME.c, linked with everything in user/lib, becomes /bin/NAME."""
+    flags = [f"-I{ROOT / 'user/lib'}", f"-I{ROOT / 'kernel'}", "-ffunction-sections", "-fdata-sections"]
+    lib = compile_all(sorted((ROOT / "user/lib").glob("*.[cS]")), OUT / "user/lib", *flags)
+    programs = compile_all(sorted((ROOT / "user/bin").glob("*.c")), OUT / "user/bin", *flags)
+    shutil.rmtree(OUT / "bin", ignore_errors=True)
+    (OUT / "bin").mkdir()
+    link = lambda o: run("ld.lld", "-m", "elf_i386", "--image-base=0x40000000", "-z", "max-page-size=4096", "--gc-sections",
+                         "-s", o, *lib, "-o", OUT / "bin" / o.name.removesuffix(".c.o"))
+    with ThreadPoolExecutor() as pool:
+        list(pool.map(link, programs))
+
+def build_image():
+    objects = compile_all(sorted((ROOT / "kernel").rglob("*.[cS]")), OUT / "kernel",
+                          f"-I{ROOT / 'kernel'}", f"-I{OUT}", f"-Wa,-I{OUT}")
     ld = ["ld.lld", "-m", "elf_i386", "-T", ROOT / "kernel/linker.ld", *objects]
     run(*ld, "-o", OUT / "kernel.elf")
     run(*ld, "--oformat=binary", "-o", OUT / "kernel.bin")
@@ -181,6 +200,7 @@ def main():
     OUT.mkdir(exist_ok=True)
     posts = published_posts()
     build_fonts()
+    build_programs()
     build_rootfs(posts)
     build_image()
     build_site(posts)
