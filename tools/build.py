@@ -6,7 +6,7 @@
 
 Needs clang, ld.lld and Pillow. Every blog/*.md is published; blog/drafts/ is not.
 """
-import calendar, functools, gzip, hashlib, http.server, re, shutil, struct, subprocess, sys, time
+import calendar, functools, gzip, hashlib, http.server, math, re, shutil, struct, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageOps
@@ -23,9 +23,34 @@ def git(*args):
 # ---- fonts ------------------------------------------------------------------
 ASCII = "".join(map(chr, range(32, 127)))
 # Order matters: glyph numbers continue after ASCII. Mirrored in fonts.h.
-EXTRA = "²√→←↑↓✓✗•·–—‘’“”…█▌░▒▓─│┌┐└┘├┤┬┴┼▲▼●○×≤≥∞□≈⋮⌂üäößéèàçñ♪"
+EXTRA = "²√→←↑↓✓✗•·–—‘’“”…█▌░▒▓─│┌┐└┘├┤┬┴┼▲▼●○×≤≥∞□≈⋮⌂üäößéèàçñ♪↻★☆"
 FONTS = [("Regular", 8, 18, 13.34), ("Bold", 8, 18, 13.34), ("Bold", 12, 26, 20)]  # text, bold, heading
 SCALES = [4, 5, 6, 7, 8, 10, 12]  # quarters: 100% to 300%, also in web/index.html
+
+DRAWN = "↻★☆♪"
+def draw_icon(ch, pw, ph):
+    """Icons that the font lacks, drawn large and shrunk so that they are as smooth as letters."""
+    k = 16
+    w, h = pw * k, ph * k
+    im = Image.new("L", (w, h))
+    d, cx, cy = ImageDraw.Draw(im), w / 2, h / 2
+    if ch == "↻":
+        r, thick, end = w * 0.40, w * 0.13, math.radians(305)
+        d.arc((cx - r - thick / 2, cy - r - thick / 2, cx + r + thick / 2, cy + r + thick / 2), 20, 312, 255, round(thick))
+        x, y, side = cx + r * math.cos(end), cy + r * math.sin(end), w * 0.24
+        along, out = (-math.sin(end), math.cos(end)), (math.cos(end), math.sin(end))
+        d.polygon([(x + along[0] * side * 1.3, y + along[1] * side * 1.3), (x + out[0] * side, y + out[1] * side), (x - out[0] * side, y - out[1] * side)], 255)
+    elif ch == "♪":
+        top, base, x, thick = cy - w * 0.62, cy + w * 0.42, cx + w * 0.02, w * 0.13
+        d.ellipse((x + thick - w * 0.42, base - w * 0.15, x + thick, base + w * 0.17), 255)
+        d.rectangle((x, top, x + thick, base), 255)
+        d.polygon([(x, top), (x + thick, top), (x + w * 0.42, top + w * 0.36), (x + w * 0.36, top + w * 0.66), (x + w * 0.29, top + w * 0.47), (x + thick, top + w * 0.33)], 255)
+    else:
+        star = lambda r: [(cx + r * f * math.sin(i * math.pi / 5), cy + w * 0.03 - r * f * math.cos(i * math.pi / 5)) for i in range(10) for f in [0.45 if i % 2 else 1]]
+        d.polygon(star(w * 0.52), 255)
+        if ch == "☆":
+            d.polygon(star(w * 0.33), 0)
+    return im.resize((pw, ph), Image.BOX)
 
 def build_fonts():
     """Blob: per scale and font, u32 w, h, real w, real h, offset per glyph; then 4-bit coverage."""
@@ -33,6 +58,11 @@ def build_fonts():
     if made.exists() and (OUT / "fonts.h").exists() and made.stat().st_mtime > max(s.stat().st_mtime for s in sources):
         return
     glyphs = ASCII + EXTRA
+    for weight in {weight for weight, *_ in FONTS}: # a font draws a box for what it does not have
+        font = ImageFont.truetype(str(ROOT / f"tools/font/JetBrainsMono-{weight}.ttf"), 40)
+        box = bytes(font.getmask("\uffff"))
+        missing = [ch for ch in glyphs if ch not in DRAWN and bytes(font.getmask(ch)) == box]
+        assert not missing, f"not in the {weight} font: {missing}"
     head_size = len(SCALES) * len(FONTS) * (4 + len(glyphs)) * 4
     head, bits, seen = b"", bytearray(), {}
     for scale in SCALES:
@@ -42,8 +72,11 @@ def build_fonts():
             ascent, descent = font.getmetrics()
             head += struct.pack("<4I", w, h, pw, ph)
             for ch in glyphs:
-                im = Image.new("L", (pw, ph))
-                ImageDraw.Draw(im).text((0, (ph - ascent - descent) // 2), ch, 255, font=font)
+                if ch in DRAWN:
+                    im = draw_icon(ch, pw, ph)
+                else:
+                    im = Image.new("L", (pw, ph))
+                    ImageDraw.Draw(im).text((0, (ph - ascent - descent) // 2), ch, 255, font=font)
                 px = [(p + 8) // 17 for p in im.tobytes()]
                 rows = [px[y * pw:(y + 1) * pw] + [0] for y in range(ph)]
                 data = bytes(row[x] | row[x + 1] << 4 for row in rows for x in range(0, pw, 2))

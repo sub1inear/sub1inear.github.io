@@ -29,16 +29,17 @@ const finished = request => new Promise((yes, no) => { request.onsuccess = () =>
 
 // Opens the visitor's disk. saved(): call after each save of the kernel.
 // note: why changes will not be kept, if they will not.
-export async function openDisk() {
+// inside: this page is shown within itself, and leaves the disk to the outer one.
+export async function openDisk(inside) {
   const disk = new Disk();
   let db, note = "";
   try {
     // Two tabs writing one disk would ruin it, so only the first one may.
-    const mine = !navigator.locks || await new Promise(answer =>
+    const mine = !inside && (!navigator.locks || await new Promise(answer =>
       navigator.locks.request("sub1inear-disk", { ifAvailable: true }, lock => {
         answer(!!lock);
         return lock && new Promise(() => {}); // held until the tab closes
-      }));
+      })));
     const request = indexedDB.open("sub1inear", 1);
     request.onupgradeneeded = () => request.result.createObjectStore("disk");
     db = await finished(request);
@@ -47,7 +48,7 @@ export async function openDisk() {
     keys.forEach((c, i) => new Uint8Array(disk.buffer, c * CHUNK, CHUNK).set(chunks[i]));
     if (!mine) {
       db = null;
-      note = "Open in another tab too: changes here are not kept.";
+      note = inside ? "You are inside the site inside the site. Changes here are not kept." : "Open in another tab too: changes here are not kept.";
     }
   } catch (error) {
     console.warn(error);

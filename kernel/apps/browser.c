@@ -273,15 +273,12 @@ static void context(Win *w) {
 }
 
 // ---- drawing --------------------------------------------------------------------------------------
-static const char *const reload_art[] = {"   xxxx  x", " xx    xxx", "xx     xxx", "x     xxxx", "x         ", "x        x", "xx      xx", " xx    xx ", "   xxxx   "};
-static const char *const star_art[] = {"     x     ", "    x x    ", "    x x    ", "xxxxx xxxxx", " x       x ", "  x     x  ", "  x  x  x  ", " x xx xx x ", " xx     xx "},
-                  *const star_full[] = {"     x     ", "    xxx    ", "    xxx    ", "xxxxxxxxxxx", " xxxxxxxxx ", "  xxxxxxx  ", "  xxxxxxx  ", " xxxx xxxx ", " xx     xx "};
-static bool tool(Win *w, int x, int y, const char *glyph, const char *const *art, int rows, bool on, u32 tint) {
+static bool tool(Win *w, int x, int y, const char *glyph, bool on, u32 tint) {
     bool hot = on && ui_hover(w, x, y, 30, 28) && !w->active;
     u32 c = !on ? C_EDGE : tint ? tint : hot ? C_WHITE : C_TEXT;
     if (hot) fill_round(&w->s, x, y, 30, 28, 14, C_RAISED);
-    if (glyph) text(&w->s, &F_BOLD, x + 11, y + 5, glyph, c);
-    else draw_art(&w->s, art, rows, x + 10, y + 9, 1, c);
+    bool icon = strstr("↻★☆", glyph); // these want the room of a large letter
+    text(&w->s, icon ? &F_HEAD : &F_BOLD, x + (icon ? 9 : 11), y + (icon ? 1 : 5), glyph, c);
     return hot && w->clicked;
 }
 static void short_text(char *d, const char *s, int cols) {
@@ -385,13 +382,13 @@ static void draw(Win *w) {
     struct tab *t = T();
     fill(s, 0, STRIP, w->w, TOP - STRIP, C_PANEL);
     int y = STRIP + 8, x = 8;
-    if (tool(w, x, y, "←", NULL, 0, t->npast || t->state == FRAME, 0)) { go_back(t); return; }
-    if (tool(w, x += 32, y, "→", NULL, 0, t->nfuture, 0)) { step(t, false); return; }
-    if (tool(w, x += 32, y, NULL, reload_art, LEN(reload_art), true, 0)) { load(t, t->url); return; }
-    if (w->w > 480 && tool(w, x += 32, y, "⌂", NULL, 0, true, 0)) { go(t, "os:start"); return; }
-    if (tool(w, w->w - 38, y, "⋮", NULL, 0, true, 0)) main_menu();
+    if (tool(w, x, y, "←", t->npast || t->state == FRAME, 0)) { go_back(t); return; }
+    if (tool(w, x += 32, y, "→", t->nfuture, 0)) { step(t, false); return; }
+    if (tool(w, x += 32, y, "↻", true, 0)) { load(t, t->url); return; }
+    if (w->w > 480 && tool(w, x += 32, y, "⌂", true, 0)) { go(t, "os:start"); return; }
+    if (tool(w, w->w - 38, y, "⋮", true, 0)) main_menu();
     bool marked = t->state != START && bookmarked(t->url);
-    if (tool(w, w->w - 70, y, NULL, marked ? star_full : star_art, 9, t->state != START, marked ? C_ACCENT : 0)) toggle_bookmark(t);
+    if (tool(w, w->w - 70, y, marked ? "★" : "☆", t->state != START, marked ? C_ACCENT : 0)) toggle_bookmark(t);
     x += 36;
     int fw = w->w - 76 - x;
     if (t->state == START) { // typing goes to the big box

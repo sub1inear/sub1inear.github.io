@@ -1,7 +1,7 @@
 // The network half of the OS's web browser. Wikipedia has an open API, so its
 // articles are turned into the kernel's own document format and drawn there.
 // Search results are too. Any other site is shown live, if that site allows it.
-const GLYPHS = "²√→←↑↓✓✗•·–—‘’“”…█▌░▒▓─│┌┐└┘├┤┬┴┼▲▼●○×≤≥∞□≈⋮⌂"; // EXTRA in tools/build.py
+const GLYPHS = "²√→←↑↓✓✗•·–—‘’“”…█▌░▒▓─│┌┐└┘├┤┬┴┼▲▼●○×≤≥∞□≈⋮⌂üäößéèàçñ♪↻★☆"; // EXTRA in tools/build.py
 const SWAP = { "[": "(", "]": ")", "*": "·", "`": "'", "\u2212": "–", "\u2032": "'", "\u2033": '"', "ß": "ss", "æ": "ae", "Æ": "AE",
   "ø": "o", "Ø": "O", "ł": "l", "Ł": "L", "đ": "d", "µ": "u", "μ": "u", "π": "pi", "°": " deg", "⟨": "<", "⟩": ">", "′": "'" };
 const SKIP = "style, script, table:not(.wikitable), figure, .thumb, .gallery, .noprint, .navbox, .metadata, .mw-editsection, " +
@@ -130,6 +130,12 @@ async function search(words) {
 const SHELL = "<!doctype html><meta name=referrer content=no-referrer><style>*{margin:0}html{overflow:hidden;background:#fff}" +
   "object{display:block;width:100vw;height:100vh}</style><body>";
 
+// This site can be visited inside itself. Browsers do not load a page within a
+// page of the same address, so each level has its own. Each is a whole PC, too,
+// so there is an end to it.
+export const level = Number(new URLSearchParams(location.search).get("inside")) || 0;
+const HOME = "sub1inear.github.io", DEEPEST = 3;
+
 // emulator: the running V86. command: runs a shell command in the kernel.
 // Every load has a number, which the kernel sends and gets back.
 export function browser(emulator, command) {
@@ -144,7 +150,12 @@ export function browser(emulator, command) {
         else if (url.protocol !== "https:") throw new Error("Only https addresses work here.");
         else if (url.hostname.endsWith(".wikipedia.org")) doc = await wikipedia(url);
         else {
-          sites.set(number, { address: url.href, loads: 0 });
+          let address = url.href;
+          if (url.hostname === HOME && /^\/(index\.html)?$/.test(url.pathname)) {
+            if (level >= DEEPEST) throw new Error(`This is a computer in a computer in a computer in a computer. That is deep enough.`);
+            address = new URL(`?inside=${level + 1}${url.hash}`, location.origin + location.pathname).href;
+          }
+          sites.set(number, { address, loads: 0 });
           command("browse --frame " + number);
           return;
         }

@@ -82,10 +82,10 @@ function fail(error) {
 }
 
 async function start() {
-  const [{ V86 }, { browser }, home, image] = await Promise.all([
+  const [{ V86 }, { browser, level }, home, image] = await Promise.all([
     import("./vendor/libv86.mjs"),
     import("./browser.js"),
-    import("./disk.js").then(m => m.openDisk()),
+    import("./disk.js").then(m => m.openDisk(new URLSearchParams(location.search).has("inside"))),
     fetch("sub1inear.img.gz").then(r => r.ok
       ? new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()
       : Promise.reject(new Error("disk image: " + r.status))),
@@ -103,7 +103,7 @@ async function start() {
     hda: { buffer: image },
     hdb: home.disk, // keeps /home
     // Each window holds its own pixels, so large monitors need more memory.
-    memory_size: (Math.max(W * H, window.screen.width * window.screen.height * devicePixelRatio ** 2) > 5e6 ? 512 : 256) << 20,
+    memory_size: (level ? 128 : Math.max(W * H, window.screen.width * window.screen.height * devicePixelRatio ** 2) > 5e6 ? 512 : 256) << 20,
     vga_memory_size: 64 << 20,
     screen_container: screen,
     disable_mouse: true,

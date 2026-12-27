@@ -416,14 +416,15 @@ const scenarios = {
     const m = await machine("apps");
     await m.ready();
     const ctrl = async code => { await m.scan(0x1d, code, code | 0x80, 0x9d); await sleep(60); };
-    const place = async app => { // where the window is, by its orange tag
+    let last = "";
+    const place = async app => { // where the new window is, by its orange tag; the one before had it until now
       const hits = [];
       await sleep(300);
       for (let tries = 0; tries < 20 && !hits.length; tries++, await sleep(200)) {
       const px = m.pixels();
       for (let y = 30; y < 700 && !hits.length; y++) for (let x = 90; x < 1200; x++) {
         const o = (y * 1280 + x) * 4;
-        if (px.readUInt32LE(o) === 0xe87932 && px.readUInt32LE(o + 40) === 0xe87932 && px.readUInt32LE(o + 1280 * 4 * 17) === 0xe87932 && px.readUInt32LE(o - 4) === 0x2c2d30) { hits.push(x - 10, y + 23); break; }
+        if (px.readUInt32LE(o) === 0xe87932 && px.readUInt32LE(o + 40) === 0xe87932 && px.readUInt32LE(o + 1280 * 4 * 17) === 0xe87932 && px.readUInt32LE(o - 4) === 0x2c2d30) { if (`${x},${y}` !== last) hits.push(x - 10, y + 23), last = `${x},${y}`; break; }
       }
       }
       if (!hits.length) m.shot("missing");
