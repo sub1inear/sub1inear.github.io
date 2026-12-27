@@ -124,6 +124,7 @@ static u32 build_stack(u32 *pd, struct args *a) {
 }
 // Replaces what p runs. On an error p is as it was.
 static int exec_image(struct proc *p, struct regs *r, struct node *n, struct args *a) {
+    if (!fs_load(n)) return -E_IO;
     for (int depth = 0; n->size > 2 && !n->dir && n->data[0] == '#' && n->data[1] == '!'; depth++) { // script
         char line[128], path[256], *arg;
         int k = 0;
@@ -146,6 +147,7 @@ static int exec_image(struct proc *p, struct regs *r, struct node *n, struct arg
         n = fs_find(NULL, line);
         if (!ok) return -E_2BIG;
         if (!n || depth > 3) return -E_NOENT;
+        if (!fs_load(n)) return -E_IO;
     }
     if (n->dir) return -E_ACCES;
     u32 *pd = vm_new(), entry, base, brk;
@@ -610,6 +612,7 @@ static int syscall(struct regs *r) {
         p->cloexec = b ? p->cloexec | BIT(a) : p->cloexec & ~BIT(a);
         return 0;
     case SYS_tty: return sys_tty(f, b, c);
+    case SYS_sync: return disk_sync() ? 0 : -E_NOSPC;
     }
     return -E_NOSYS;
 }

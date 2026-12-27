@@ -506,8 +506,25 @@ static int c_crash(struct sh *s, int argc, char **argv) {
     __asm__ volatile("ud2");
     return 0;
 }
-static int c_reboot(struct sh *s, int argc, char **argv) { (void)s, (void)argc, (void)argv; reboot(); }
-static int c_shutdown(struct sh *s, int argc, char **argv) { (void)s, (void)argc, (void)argv; poweroff(); }
+static int c_reboot(struct sh *s, int argc, char **argv) { (void)s, (void)argc, (void)argv; disk_sync(); reboot(); }
+static int c_shutdown(struct sh *s, int argc, char **argv) { (void)s, (void)argc, (void)argv; disk_sync(); poweroff(); }
+static int c_sync(struct sh *s, int argc, char **argv) {
+    (void)argc, (void)argv;
+    return disk_sync() ? 0 : fail(s, "sync: not everything could be saved");
+}
+static int c_reset(struct sh *s, int argc, char **argv) {
+    if (argc != 2 || strcmp(argv[1], "--all"))
+        return fail(s, "reset --all removes every file you made or changed, then reboots");
+    disk_erase();
+    reboot();
+}
+static int c_notify(struct sh *s, int argc, char **argv) {
+    (void)s;
+    char b[160] = "";
+    for (int i = 1, n = 0; i < argc && n < (int)sizeof b; i++) n += snprintf(b + n, sizeof b - n, i > 1 ? " %s" : "%s", argv[i]);
+    toast("%s", b);
+    return 0;
+}
 static int c_exit(struct sh *s, int argc, char **argv) {
     (void)argc, (void)argv;
     if (s->t) s->t->win->closing = true;
@@ -575,11 +592,13 @@ static const struct cmd cmds[] = {
     {"monitor", c_app, "", "system monitor"},
     {"mv", c_mv, "FROM TO", "move or rename"},
     {"neofetch", c_fetch, "", "system summary"},
+    {"notify", c_notify, "TEXT", "show a message"},
     {"open", c_open, "APP|FILE|URL", "open something"},
     {"projects", c_app, "", "things I have built"},
     {"ps", c_ps, "", "tasks and windows"},
     {"pwd", c_pwd, "", "current directory"},
     {"reboot", c_reboot, "", "start over"},
+    {"reset", c_reset, "--all", "remove everything you saved"},
     {"rift", c_app, "", "play Rift"},
     {"rm", c_rm, "[-r] FILE...", "remove files"},
     {"search", c_app, "", "linear vs binary search"},
@@ -588,6 +607,7 @@ static const struct cmd cmds[] = {
     {"sleep", c_sleep, "SECONDS", "wait"},
     {"sort", c_sort, "[FILE]", "sort lines"},
     {"stat", c_stat, "FILE", "file details, comparison count"},
+    {"sync", c_sync, "", "save files now"},
     {"tail", c_tail, "[-n N] [FILE]", "last lines"},
     {"timeline", c_app, "", "history of the projects"},
     {"touch", c_touch, "FILE...", "create empty files"},

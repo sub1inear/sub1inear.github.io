@@ -4,14 +4,14 @@
 A 32-bit x86 kernel in C with its own bootloader, scheduler, filesystem, window system and shell. No libraries and no other operating system underneath.
 
 - **Boot:** a two-stage loader reads the kernel from disk, sets a video mode and enters protected mode.
-- **Tasks:** cooperative multitasking, each task with its own stack. The CPU halts when nothing needs it.
-- **Files:** an in-memory tree, loaded from the disk image at startup.
+- **Programs:** each runs in ring 3 with its own memory, and is preempted by the timer. A broken one is stopped, and nothing else notices.
+- **Files:** what you change in your home directory is saved to a second disk, which your browser keeps. A save is complete or it never happened.
 - **Graphics:** software rendering with antialiased text. Only changed parts of the screen are redrawn.
 - **Browser:** Wikipedia articles are drawn by this OS, links and all. Other sites load live in the window, if they allow it.
 - **Arduboy games:** Rift and ArduDemon run in the Ardens emulator. The page places it inside a window that this OS controls.
 - **In the browser:** v86 emulates the PC. The same disk image boots in QEMU.
 
-Changes to files last until you reboot.
+Your files stay in this browser. `reset --all` removes them.
 
 !app term|Open a terminal
 !app monitor|Watch it run

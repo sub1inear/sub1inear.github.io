@@ -8,7 +8,7 @@ enum {
     SYS_exit = 1, SYS_fork, SYS_exec, SYS_wait, SYS_getpid, SYS_getppid, SYS_kill, SYS_signal, SYS_sigreturn,
     SYS_setpgid, SYS_getpgid, SYS_sbrk, SYS_sleep, SYS_time, SYS_ticks, SYS_yield,
     SYS_open, SYS_close, SYS_read, SYS_write, SYS_seek, SYS_stat, SYS_fstat, SYS_readdir, SYS_mkdir, SYS_unlink,
-    SYS_rename, SYS_chdir, SYS_getcwd, SYS_pipe, SYS_dup, SYS_dup2, SYS_setcloexec, SYS_tty,
+    SYS_rename, SYS_chdir, SYS_getcwd, SYS_pipe, SYS_dup, SYS_dup2, SYS_setcloexec, SYS_tty, SYS_sync,
     SYS_COUNT
 };
 

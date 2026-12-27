@@ -84,6 +84,7 @@ int file_read(struct file *f, void *b, u32 n) {
     if (f->node->dir) return -E_ISDIR;
     u32 size = f->text ? f->size : f->node->size;
     if (f->off >= size) return 0;
+    if (!f->text && !fs_load(f->node)) return -E_IO;
     n = MIN(n, size - f->off);
     memcpy(b, (f->text ? (u8 *)f->text : f->node->data) + f->off, n);
     f->off += n;

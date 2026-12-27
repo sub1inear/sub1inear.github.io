@@ -37,6 +37,10 @@ static void detach(struct node *n) {
     memmove(d->kids + i, d->kids + i + 1, (d->nkids - i - 1) * sizeof *d->kids);
     d->nkids--;
 }
+static void changed(struct node *n) { // only /home is saved
+    while (n->parent && n->parent != fs_root) n = n->parent;
+    if (n->parent && !strcmp(n->name, "home")) disk_changed();
+}
 // Walks path. With create, a missing last component is added.
 static struct node *walk(struct node *cwd, const char *path, bool create, bool dir) {
     struct node *n = *path == '/' || !cwd ? fs_root : cwd;
@@ -68,8 +72,11 @@ static struct node *walk(struct node *cwd, const char *path, bool create, bool d
             c = kmalloc(sizeof *c);
             strlcpy(c->name, part, sizeof c->name);
             c->dir = dir;
+            c->own = true;
+            c->dirty = !dir;
             c->mtime = now_epoch();
             attach(n, c);
+            changed(c);
         }
         n = c;
     }
@@ -78,10 +85,13 @@ static struct node *walk(struct node *cwd, const char *path, bool create, bool d
 struct node *fs_find(struct node *cwd, const char *path) { return walk(cwd, path, false, false); }
 struct node *fs_create(struct node *cwd, const char *path, bool dir) { return walk(cwd, path, true, dir); }
 
+bool fs_load(struct node *n) { return n->data || !n->size || n->dir || n->gen || disk_load(n); }
+
 // Writing past the end fills the gap with zeros. False if there is no room.
 bool fs_write_at(struct node *n, u32 off, const void *data, u32 len) {
     u32 need = off + len;
-    if (n->dir || n->gen || need < off) return false;
+    if (n->dir || n->gen || need < off || !fs_load(n)) return false;
+    if (need > n->size && !disk_room(need - n->size)) return false;
     if (need > n->cap) { // also the first write to a file from the kernel image
         u32 cap = MAX(MAX(need, n->size) + need / 2, 64u);
         u8 *d = cap < need || cap + (8 << 20) > mem_total() - mem_used() ? NULL : kmalloc_try(cap);
@@ -95,6 +105,9 @@ bool fs_write_at(struct node *n, u32 off, const void *data, u32 len) {
     memcpy(n->data + off, data, len);
     n->size = MAX(n->size, need);
     n->mtime = now_epoch();
+    n->own = true;
+    n->dirty = 1;
+    changed(n);
     return true;
 }
 bool fs_write(struct node *n, const void *data, u32 len, bool append) {
@@ -109,6 +122,8 @@ struct node *fs_ref(struct node *n) {
 static void release(struct node *n) {
     if (!n->gone || n->refs) return;
     if (n->cap) kfree(n->data);
+    disk_forget(n);
+    for (struct hidden *h = n->hidden, *next; h; h = next) next = h->next, kfree(h);
     kfree(n->kids);
     kfree(n);
 }
@@ -116,23 +131,44 @@ void fs_unref(struct node *n) {
     n->refs--;
     release(n);
 }
+// Remembers that a file of the system image is not wanted here any more.
+static void hide(struct node *n) {
+    if (!n->system || !n->parent) return;
+    struct hidden *h = kmalloc(sizeof *h);
+    strlcpy(h->name, n->name, sizeof h->name);
+    h->next = n->parent->hidden;
+    n->parent->hidden = h;
+}
 void fs_remove(struct node *n) {
     while (n->nkids) fs_remove(n->kids[n->nkids - 1]);
+    hide(n);
+    changed(n);
     if (n->parent) detach(n);
     n->parent = NULL;
     n->gone = true;
     release(n);
 }
+static void adopt(struct node *n) { // system files that move become ordinary ones
+    if (!n->own) n->own = true, n->dirty = !n->dir;
+    n->system = false;
+    for (int i = 0; i < n->nkids; i++) adopt(n->kids[i]);
+}
 bool fs_move(struct node *n, struct node *dir, const char *name) {
     for (struct node *p = dir; p; p = p->parent)
         if (p == n) return false; // into itself
     if (fs_child(dir, name)) return false;
+    hide(n);
+    adopt(n);
+    changed(n);
     detach(n);
     strlcpy(n->name, name, sizeof n->name);
     attach(dir, n);
+    changed(n);
     return true;
 }
 char *fs_read(struct node *n, u32 *len) {
+    if (len) *len = 0;
+    if (!fs_load(n)) return kmalloc(1);
     u32 cap = n->gen ? 16384 : n->size + 1, size = n->size;
     char *b = kmalloc(cap);
     if (n->gen) size = n->gen(b, cap);
@@ -170,6 +206,12 @@ static int gen_version(char *b, int cap) {
     return snprintf(b, cap, OS_NAME " " OS_VERSION " i686, built with " __VERSION__ "\n");
 }
 
+static void from_image(struct node *n) {
+    n->own = false;
+    n->dirty = 0;
+    n->system = true;
+    for (int i = 0; i < n->nkids; i++) from_image(n->kids[i]);
+}
 // Blob: u32 count, then per file: u32 mtime, u32 size, u32 pathlen, path
 // (NUL-padded to 4), data (padded to 4). Parents come before children.
 void fs_init(void) {
@@ -198,5 +240,6 @@ void fs_init(void) {
     fs_create(NULL, "/proc", true);
     for (int i = 0; i < LEN(proc); i++) fs_create(NULL, proc[i].path, false)->gen = proc[i].gen;
     fs_create(NULL, "/tmp", true);
+    from_image(fs_root);
     klog("fs: %u entries, %u KiB", count, bytes / 1024);
 }

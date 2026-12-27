@@ -102,9 +102,10 @@ void open_reader(const char *path, const char *app, const char *slug) {
     r->sel = 0;
     for (int i = 0; i < r->count; i++) {
         struct node *f = n->kids[i];
+        fs_load(f);
         const char *d = (const char *)f->data;
         int len = 0, max = MIN((int)f->size, 63);
-        if (f->size > 2 && d[0] == '#') { // the list shows each document's heading
+        if (d && f->size > 2 && d[0] == '#') { // the list shows each document's heading
             for (; len + 2 < max && d[len + 2] != '\n'; len++) r->titles[i][len] = d[len + 2];
         } else
             strlcpy(r->titles[i], f->name, 64);

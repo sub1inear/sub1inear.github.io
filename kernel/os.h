@@ -149,6 +149,15 @@ struct node {
     u8 *data;
     u32 size, cap; // cap == 0: data lives in the kernel image, copy on write
     u32 mtime;
+    // For saving /home. System files come from the kernel image; the disk
+    // holds only what is different.
+    bool own;          // made or changed here, not as in the image
+    bool system;       // the image has something by this name
+    u8 dirty;          // contents are not on disk yet
+    struct extent *ext; // where they are, if data is NULL or not dirty
+    int nexts;
+    u32 saved_size;
+    struct hidden { struct hidden *next; char name[48]; } *hidden; // removed system files
     int refs;  // open files and working directories; the last one frees a removed node
     bool gone; // removed
     int (*gen)(char *buf, int cap); // /proc-style generated file
@@ -160,12 +169,20 @@ struct node *fs_find(struct node *cwd, const char *path);
 struct node *fs_create(struct node *cwd, const char *path, bool dir); // or existing
 bool fs_write(struct node *n, const void *data, u32 len, bool append);
 bool fs_write_at(struct node *n, u32 off, const void *data, u32 len);
+bool fs_load(struct node *n); // makes n->data valid
 void fs_remove(struct node *n);
 struct node *fs_ref(struct node *n);
 void fs_unref(struct node *n);
 bool fs_move(struct node *n, struct node *dir, const char *name);
 char *fs_read(struct node *n, u32 *len); // kmalloc'd, NUL-terminated
 void fs_path(struct node *n, char *buf, int cap);
+
+// ---------------------------------------------------------------- core/disk.c
+void disk_init(void);
+void disk_changed(void), disk_forget(struct node *n);
+bool disk_load(struct node *n), disk_room(u32 bytes);
+bool disk_sync(void); // false if not everything is saved
+void disk_erase(void);
 
 // ---------------------------------------------------------------- core/file.c
 enum { F_NODE, F_PIPE, F_TTY };

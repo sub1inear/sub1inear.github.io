@@ -29,6 +29,9 @@ SCALES = [4, 5, 6, 7, 8, 10, 12]  # quarters: 100% to 300%, also in web/index.ht
 
 def build_fonts():
     """Blob: per scale and font, u32 w, h, real w, real h, offset per glyph; then 4-bit coverage."""
+    made, sources = OUT / "fonts.bin", [Path(__file__), *(ROOT / "tools/font").glob("*.ttf")]
+    if made.exists() and (OUT / "fonts.h").exists() and made.stat().st_mtime > max(s.stat().st_mtime for s in sources):
+        return
     glyphs = ASCII + EXTRA
     head_size = len(SCALES) * len(FONTS) * (4 + len(glyphs)) * 4
     head, bits, seen = b"", bytearray(), {}
@@ -123,7 +126,13 @@ def build_rootfs(posts):
     files["/var/log/site.log"] = (now, log.encode())
     images = [p for p in (ROOT / "blog/images").rglob("*") if p.suffix in (".gif", ".png", ".jpeg", ".jpg")]
     for p in images:
-        files[f"/usr/share/img/{p.stem}"] = (now, convert_image(p))
+        # Conversion is slow, so results are kept, named after what went in.
+        key = hashlib.sha256(p.read_bytes() + p.suffix.encode() + Path(__file__).read_bytes()).hexdigest()
+        kept = OUT / "images" / key
+        if not kept.exists():
+            kept.parent.mkdir(exist_ok=True)
+            kept.write_bytes(convert_image(p))
+        files[f"/usr/share/img/{p.stem}"] = (now, kept.read_bytes())
     dirs = {str(parent).replace("\\", "/") for f in files for parent in Path(f).parents} - {"/"}
     entries = [(d, now, None) for d in dirs] + [(f, t, data) for f, (t, data) in files.items()]
     blob = struct.pack("<I", len(entries))
@@ -187,7 +196,7 @@ def build_site(posts):
     # Browsers cache files separately, so a changed file needs a new address.
     index = SITE / "index.html"
     stamp = lambda m: m[0] + "?v=" + hashlib.sha256((SITE / m[0]).read_bytes()).hexdigest()[:10]
-    index.write_text(re.sub(r"vendor/[\w-]+\.\w+|browser\.js|sub1inear\.img\.gz", stamp, index.read_text(encoding="utf-8")), encoding="utf-8")
+    index.write_text(re.sub(r"vendor/[\w-]+\.\w+|(?:browser|disk)\.js|sub1inear\.img\.gz", stamp, index.read_text(encoding="utf-8")), encoding="utf-8")
     for post in posts:  # old blog addresses open the same post inside the OS
         page = SITE / post["url"]
         page.parent.mkdir(parents=True, exist_ok=True)

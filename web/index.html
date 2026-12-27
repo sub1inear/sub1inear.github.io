@@ -82,9 +82,10 @@ function fail(error) {
 }
 
 async function start() {
-  const [{ V86 }, { browser }, image] = await Promise.all([
+  const [{ V86 }, { browser }, home, image] = await Promise.all([
     import("./vendor/libv86.mjs"),
     import("./browser.js"),
+    import("./disk.js").then(m => m.openDisk()),
     fetch("sub1inear.img.gz").then(r => r.ok
       ? new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()
       : Promise.reject(new Error("disk image: " + r.status))),
@@ -100,6 +101,7 @@ async function start() {
     bios: { url: "vendor/seabios.bin" },
     vga_bios: { url: "vendor/vgabios.bin" },
     hda: { buffer: image },
+    hdb: home.disk, // keeps /home
     // Each window holds its own pixels, so large monitors need more memory.
     memory_size: (Math.max(W * H, window.screen.width * window.screen.height * devicePixelRatio ** 2) > 5e6 ? 512 : 256) << 20,
     vga_memory_size: 64 << 20,
@@ -139,6 +141,8 @@ async function start() {
   function receive(text) {
     const space = text.indexOf(" "), verb = text.slice(0, space), arg = text.slice(space + 1);
     if (verb === "open" && /^https?:\/\//.test(arg)) openLink(arg);
+    if (verb === "saved") home.saved();
+    if (verb === "ready" && home.note) command("notify " + home.note);
     if (verb === "ready" && location.hash.length > 1) openHash();
     if (verb === "embed") embed(...arg.split(" "));
     if (verb === "web") web.open(arg);

@@ -12,22 +12,22 @@ const shots = si >= 0 ? args.splice(si, 2)[1] : null;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const buffer = p => { const b = readFileSync(at(p)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.length); };
 
-async function machine(name, w = 1280, h = 720) {
+async function machine(name, w = 1280, h = 720, disk) {
   const { V86 } = await import(new URL("web/vendor/libv86.mjs", root));
   const image = buffer("build/sub1inear.img"), v = new DataView(image);
   v.setUint16(428, w, true);
   v.setUint16(430, h, true);
   const vm = new V86({
     wasm_path: at("web/vendor/v86.wasm"), bios: { buffer: buffer("web/vendor/seabios.bin") },
-    vga_bios: { buffer: buffer("web/vendor/vgabios.bin") }, hda: { buffer: image },
+    vga_bios: { buffer: buffer("web/vendor/vgabios.bin") }, hda: { buffer: image }, ...(disk && { hdb: disk }),
     memory_size: 512 << 20, vga_memory_size: 64 << 20, disable_mouse: true, disable_speaker: true,
     fastboot: true, autostart: true,
   });
-  const m = { vm, log: "", sent: [], t0: Date.now() };
+  const m = { vm, log: "", sent: [], saves: 0, t0: Date.now() };
   let msg = null;
   vm.add_listener("serial0-output-byte", b => {
     if (b === 2) msg = "";
-    else if (b === 3 && msg !== null) { m.sent.push(msg.trim()); msg = null; }
+    else if (b === 3 && msg !== null) { msg === "saved " ? m.saves++ : m.sent.push(msg.trim()); msg = null; }
     else if (msg !== null) msg += String.fromCharCode(b);
     else m.log += String.fromCharCode(b);
   });
@@ -83,7 +83,7 @@ async function machine(name, w = 1280, h = 720) {
 const ok = (cond, what) => { if (!cond) throw new Error("failed: " + what); };
 const has = (text, part) => ok(text.includes(part), `expected ${JSON.stringify(part)} in ${JSON.stringify(text.slice(0, 300))}`);
 
-async function commands(name, half) {
+async function commands(name, part) {
   const m = await machine(name);
   await m.ready();
   const cases = [
@@ -94,10 +94,21 @@ async function commands(name, half) {
     ["grep -i RIFT about.md | wc", "0"], ["uname -a", "o(n)"], ["stat /proc/version", "bytes"],
     ["cat /proc/meminfo", "MemTotal"], ["date", "20"], ["ps", "wm"], ["log | tail -n 1", "Add readme"],
   ];
-  for (const [cmd, want] of cases.filter((_, i) => i % 2 === half)) { // a script, so that redirection covers the whole line
+  for (const [cmd, want] of cases.filter((_, i) => i % 6 === part)) { // a script, so that redirection covers the whole line
     await m.type(`echo '${cmd.replaceAll("'", '"')}' > /tmp/s\n`);
     has(await m.sh("sh /tmp/s"), want);
   }
+}
+
+async function windows(name, apps) { // every app opens and survives use
+  const m = await machine(name);
+  await m.ready();
+  for (const app of apps) {
+    m.host("open " + app);
+    await sleep(app === "search" ? 3500 : app === "dungeon" ? 2500 : 900);
+    m.shot(app);
+  }
+  ok(!m.log.includes("panic"), "no panic");
 }
 
 const scenarios = {
@@ -135,6 +146,10 @@ const scenarios = {
   },
   shell1: () => commands("shell1", 0),
   shell2: () => commands("shell2", 1),
+  shell3: () => commands("shell3", 2),
+  shell4: () => commands("shell4", 3),
+  shell5: () => commands("shell5", 4),
+  shell6: () => commands("shell6", 5),
   async kernel() { // processes, memory protection, signals, pipes and files
     const m = await machine("kernel");
     await m.ready();
@@ -144,6 +159,54 @@ const scenarios = {
     ok(m.sent[mark] === "file ok", m.sent[mark]);
     await m.type("ktest 7 && echo bad > /tmp/x || true\n"); // a second run, with another exit code
     ok(!m.log.includes("panic"), "no panic");
+  },
+  async disk() { // /home survives reboots, half-finished saves and a full disk
+    const { Disk } = await import(new URL("web/disk.js", root));
+    const disk = new Disk(new ArrayBuffer(4 << 20)), m = await machine("disk", 1280, 720, disk);
+    const boot = async () => { m.sent.length = 0; m.log = ""; m.host("reboot"); await m.until("reboot", () => m.sent.includes("ready")); await sleep(300); };
+    const ask = async cmd => {
+      const mark = m.sent.length;
+      m.host(cmd + " > /tmp/p; host /tmp/p");
+      await m.until(cmd, () => m.sent.length > mark);
+      return m.sent[mark].replace(/^file ?/, "");
+    };
+    const save = async () => { const n = m.saves; await m.until("save", () => m.saves > n); };
+    await m.ready();
+    m.host("mkdir d; echo one > d/f; echo changed > about.md; rm README; mv projects mine");
+    await save();
+    await boot();
+    ok(await ask("cat d/f about.md") === "one\nchanged", "files are back");
+    const names = (await ask("ls")).split("\n");
+    ok(!names.includes("README") && !names.includes("projects/") && names.includes("mine/") && names.includes("blog/"), "removals and moves are kept: " + names);
+    has(await ask("cat mine/04-rift.md"), "Rift");
+    // The newest header is damaged: the save before it must still be there.
+    m.host("echo two > d/f; sync");
+    await save();
+    const v = new DataView(disk.buffer), newest = v.getUint32(8, true) > v.getUint32(4096 + 8, true) ? 0 : 4096;
+    v.setUint8(newest + 100, v.getUint8(newest + 100) ^ 1);
+    await boot();
+    has(await ask("cat about.md"), "changed");
+    ok(await ask("cat d/f") === "one", "the save before the damaged one");
+    // Fill it up, make room, and save again.
+    m.host("cat /bin/ktest /bin/ktest /bin/ktest /bin/ktest /bin/ktest > a; cat a a a a a > b; sync");
+    for (const c of "cdefghijk") m.host(`cat b b > ${c}; sync`);
+    await sleep(1500);
+    m.host("rm b c d e f g h i j k; echo last > z; sync");
+    await save();
+    await sleep(1500);
+    await boot();
+    ok(await ask("cat z") === "last", "saving works again after a full disk");
+    // Starting over
+    m.host("reset --all");
+    m.sent.length = 0;
+    await m.until("reboot", () => m.sent.includes("ready"));
+    has(await ask("cat README"), "Welcome");
+    ok(!(await ask("ls")).includes("mine"), "everything is as new");
+    ok(!m.log.includes("panic"), "no panic");
+    new Uint8Array(disk.buffer).fill(7); // a disk that belongs to someone else
+    await boot();
+    has(m.log, "left alone");
+    ok(new Uint8Array(disk.buffer).every(b => b === 7), "a foreign disk is not touched");
   },
   async terminal() { // editing, completion, history and scripts, by keyboard
     const m = await machine("terminal");
@@ -167,8 +230,8 @@ const scenarios = {
     await m.type("clear\nneofetch\n");
     m.shot("neofetch");
   },
-  async windows() { // every app opens, survives use, and gives its memory back
-    const m = await machine("windows");
+  async reading() {
+    const m = await machine("reading");
     await m.ready();
     m.host("open blog making-of-rift-part-1");
     await sleep(500);
@@ -176,11 +239,11 @@ const scenarios = {
     for (let i = 0; i < 12; i++) { m.mouse(800, 400, 0, 3); await sleep(40); }
     await sleep(200);
     m.shot("blog-scrolled");
-    for (const app of ["projects", "timeline", "search", "rift", "dungeon", "monitor"]) {
-      m.host("open " + app);
-      await sleep(app === "search" ? 3500 : app === "dungeon" ? 2500 : 900);
-      m.shot(app);
-    }
+    ok(!m.log.includes("panic"), "no panic");
+  },
+  async editor() {
+    const m = await machine("editor");
+    await m.ready();
     m.host("edit notes.txt");
     await sleep(200);
     await m.type("hello from the editor\nsecond line");
@@ -191,6 +254,8 @@ const scenarios = {
     has(await m.sh("cat notes.txt"), "hello from the editor\nsecond line");
     ok(!m.log.includes("panic"), "no panic");
   },
+  windows1: () => windows("windows1", ["projects", "timeline", "search"]),
+  windows2: () => windows("windows2", ["rift", "dungeon", "monitor"]),
   async browser() { // this test plays the part of the web page
     const m = await machine("browser");
     await m.ready();
