@@ -210,6 +210,7 @@ static void proc_exit(int status) {
     struct proc *p = current->proc;
     for (int i = 0; i < NFILES; i++) file_close(p->fd[i]), p->fd[i] = NULL;
     fs_unref(p->cwd);
+    if (p->tty && p->tty->leader == p->pid && p->tty->win) p->tty->win->closing = true;
     term_unref(p->tty);
     p->tty = NULL;
     vm_use(NULL);
@@ -399,6 +400,8 @@ static int sys_kill(int pid, int sig) {
         proc_signal(p, sig);
         hits++;
     }
+    for (int i = 0; i < nwins && !hits; i++) // windows have numbers of their own
+        if (wins[i]->pid == pid) wins[i]->closing = true, hits++;
     return hits ? 0 : -E_SRCH;
 }
 static int sys_sbrk(int by) {
@@ -409,6 +412,19 @@ static int sys_sbrk(int by) {
     p->brk = old + by;
     if (by < 0) vm_unmap(p->pd, (p->brk + 4095) & ~4095u, old);
     return old;
+}
+static int sys_control(u32 argv, u32 reply, u32 cap) {
+    struct args a = {.buf = kmalloc(ARG_MAX)};
+    int r = args_from_user(&a, argv, &a.argc);
+    if (!r && (a.argc > 32 || !user_ok(reply, cap, true) || !cap)) r = -E_INVAL;
+    if (!r) {
+        char *v[33] = {0}, *p = a.buf;
+        for (int i = 0; i < a.argc; i++, p += strlen(p) + 1) v[i] = p;
+        r = control(current->proc->cwd, a.argc, v, (char *)reply, MIN(cap, 1u << 20));
+        if (r < 0) r = -E_NOSYS;
+    }
+    kfree(a.buf);
+    return r;
 }
 static int fd_new(struct file *f, int from) {
     struct proc *p = current->proc;
@@ -429,7 +445,7 @@ static int sys_open(const char *path, int flags) {
     if (!n && (flags & OPEN_CREATE)) n = fs_create(p->cwd, path, false);
     if (!n) return -E_NOENT;
     if (n->dir && (flags & OPEN_WRITE)) return -E_ISDIR;
-    if (n->gen && (flags & OPEN_WRITE)) return -E_ROFS;
+    if (n->gen && !n->null && (flags & OPEN_WRITE)) return -E_ROFS;
     if ((flags & OPEN_TRUNC) && (flags & OPEN_WRITE)) fs_write(n, "", 0, false);
     return fd_new(file_node(n, flags), 0);
 }
@@ -613,6 +629,7 @@ static int syscall(struct regs *r) {
         p->cloexec = b ? p->cloexec | BIT(a) : p->cloexec & ~BIT(a);
         return 0;
     case SYS_tty: return sys_tty(f, b, c);
+    case SYS_control: return sys_control(a, b, c);
     case SYS_sync: return disk_sync() ? 0 : -E_NOSPC;
     }
     return -E_NOSYS;

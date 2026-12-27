@@ -83,21 +83,14 @@ async function machine(name, w = 1280, h = 720, disk) {
 const ok = (cond, what) => { if (!cond) throw new Error("failed: " + what); };
 const has = (text, part) => ok(text.includes(part), `expected ${JSON.stringify(part)} in ${JSON.stringify(text.slice(0, 300))}`);
 
-async function commands(name, part) {
+async function script(name, command, ms = 40000) { // runs a test inside the OS; it says "ok" or what broke
   const m = await machine(name);
   await m.ready();
-  const cases = [
-    ["pwd", "/home/sub1inear"], ["echo hi there", "hi there"], ["cat README | head -n 1", "Welcome"],
-    ["ls blog | wc", "7"], ["echo a; echo b", "a\nb"], ["ls nope && echo no; echo yes", "yes"],
-    ["mkdir d; echo one > d/f; echo two >> d/f; cat d/f", "one\ntwo"], ["mkdir e; echo one > e/f; cp e/f e/g; mv e/g h; cat h", "one"],
-    ["mkdir x; touch x/y; echo > h; rm -r x; ls | grep h", "h"], ["echo 'c' > l; echo a >> l; echo b >> l; sort l", "a\nb\nc"],
-    ["grep -i RIFT about.md | wc", "0"], ["uname -a", "o(n)"], ["stat /proc/version", "bytes"],
-    ["cat /proc/meminfo", "MemTotal"], ["date", "20"], ["ps", "wm"], ["log | tail -n 1", "Add readme"],
-  ];
-  for (const [cmd, want] of cases.filter((_, i) => i % 6 === part)) { // a script, so that redirection covers the whole line
-    await m.type(`echo '${cmd.replaceAll("'", '"')}' > /tmp/s\n`);
-    has(await m.sh("sh /tmp/s"), want);
-  }
+  const mark = m.sent.length;
+  await m.type(`${command} > /tmp/r 2>&1; host /tmp/r\n`);
+  await m.until(command, () => m.sent.length > mark, ms);
+  ok(/^file ok( \d+)?$/.test(m.sent[mark]), m.sent[mark]);
+  ok(!m.log.includes("panic"), "no panic");
 }
 
 async function windows(name, apps) { // every app opens and survives use
@@ -114,14 +107,13 @@ async function windows(name, apps) { // every app opens and survives use
 const scenarios = {
   async boot() { // the kernel log, the desktop, then live display changes
     const start = Date.now(), m = await machine("boot");
-    await m.until("last log line", () => /shell: .*\n/.test(m.log));
+    await m.until("last log line", () => /ps2: .*\n/.test(m.log));
     const logged = Date.now();
     await sleep(450);
     m.shot("log");
     await m.until("desktop", () => m.sent.includes("ready"));
     ok(Date.now() - logged > 500, "the log stays up for a moment");
     console.log(`    desktop after ${Date.now() - start} ms`);
-    ok(!m.log.includes("BUG"), "command table is sorted");
     m.host("open rift"); // embedded content follows in real pixels
     for (const [w, h, scale] of [[3840, 2160, 200], [1168, 2532, 300], [3840, 2880, 250], [2560, 1440, 200], [1920, 1080, 125], [1600, 900, 150], [480, 1000, 100], [2560, 1600, 175], [1280, 720, 100]]) {
       m.host(`display ${w} ${h} ${scale}`);
@@ -144,26 +136,10 @@ const scenarios = {
     });
     ok(!m.log.includes("panic"), "no panic");
   },
-  shell1: () => commands("shell1", 0),
-  shell2: () => commands("shell2", 1),
-  shell3: () => commands("shell3", 2),
-  shell4: () => commands("shell4", 3),
-  shell5: () => commands("shell5", 4),
-  shell6: () => commands("shell6", 5),
-  async kernel() { // processes, memory protection, signals, pipes and files
-    const m = await machine("kernel");
-    await m.ready();
-    const mark = m.sent.length;
-    await m.type("ktest > /tmp/k\nhost /tmp/k\n");
-    await m.until("kernel tests", () => m.sent.length > mark, 60000);
-    ok(m.sent[mark] === "file ok", m.sent[mark]);
-    const second = m.sent.length;
-    await m.type("ctest > /tmp/c\nhost /tmp/c\n");
-    await m.until("C library tests", () => m.sent.length > second, 60000);
-    ok(m.sent[second] === "file ok", m.sent[second]);
-    await m.type("ktest 7 && echo bad > /tmp/x || true\n"); // a second run, with another exit code
-    ok(!m.log.includes("panic"), "no panic");
-  },
+  kernel: () => script("kernel", "ktest"), // processes, protection, signals, pipes, files
+  library: () => script("library", "ctest"),
+  shell: () => script("shell", "sh /usr/share/tests/sh.sh"),
+  tools: () => script("tools", "sh /usr/share/tests/tools.sh"),
   async disk() { // /home survives reboots, half-finished saves and a full disk
     const { Disk } = await import(new URL("web/disk.js", root));
     const disk = new Disk(new ArrayBuffer(4 << 20)), m = await machine("disk", 1280, 720, disk);
@@ -176,6 +152,8 @@ const scenarios = {
     };
     const save = async () => { const n = m.saves; await m.until("save", () => m.saves > n); };
     await m.ready();
+    await sleep(1500);
+    ok(m.saves === 0, "booting changes nothing");
     m.host("mkdir d; echo one > d/f; echo changed > about.md; rm README; mv projects mine");
     await save();
     await boot();
@@ -325,6 +303,46 @@ const scenarios = {
     m.host("kill " + parseInt(rifts[0]));
     await m.until("rift closed", () => last("rift") === "embed rift close");
     m.shot("icons");
+  },
+  async jobs() { // the shell at the keyboard
+    const m = await machine("jobs");
+    await m.ready();
+    const ctrl = async code => { await m.scan(0x1d, code, code | 0x80, 0x9d); await sleep(150); };
+    const [C, D, R, Z] = [0x2e, 0x20, 0x13, 0x2c];
+    const ask = async cmd => {
+      const k = m.sent.length;
+      await m.type(`${cmd} > /tmp/j 2>&1; host /tmp/j\n`);
+      await m.until(cmd, () => m.sent.length > k, 8000);
+      return m.sent[k].replace(/^file ?/, "");
+    };
+    await m.type("sleep 100\n");
+    await ctrl(Z);
+    has(await ask("jobs"), "stopped  sleep 100");
+    await m.type("fg\n");
+    await ctrl(C);
+    ok(await ask("echo $?; jobs") === "", "Ctrl-C ended it");
+    await m.type("sleep 100 | cat &\n");
+    has(await ask("jobs"), "running  sleep 100 | cat");
+    await m.type("kill %1\n");
+    await sleep(300);
+    await m.type("\n");
+    ok(await ask("jobs") === "", "the job is gone");
+    await m.type("cat > /tmp/typed\nhello\n");
+    await ctrl(D);
+    ok(await ask("cat /tmp/typed") === "hello", "Ctrl-D ends the input");
+    await ctrl(R);
+    await m.type("typed\n"); // finds the last line with it and runs it
+    await m.until("history search", () => m.sent.at(-1) === "file hello" && m.sent.length >= 6, 8000);
+    await m.type("less about.md\n");
+    m.shot("less");
+    await m.type("Gq");
+    await m.type("for i in 1 2; do\necho $i$i\ndone > /tmp/k; host /tmp/k\n");
+    await m.until("a command over several lines", () => m.sent.at(-1) === "file 11\n22", 8000);
+    await m.type("ls | gre");
+    await m.scan(0x0f, 0x8f);
+    m.shot("typing");
+    await ctrl(C);
+    ok(!m.log.includes("panic"), "no panic");
   },
   async leaks() {
     const m = await machine("leaks");

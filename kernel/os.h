@@ -160,6 +160,7 @@ struct node {
     struct hidden { struct hidden *next; char name[48]; } *hidden; // removed system files
     int refs;  // open files and working directories; the last one frees a removed node
     bool gone; // removed
+    bool null; // /dev/null: takes everything, holds nothing
     int (*gen)(char *buf, int cap); // /proc-style generated file
 };
 extern struct node *fs_root;
@@ -341,33 +342,34 @@ void ui_bar(Win *w, int x, int y, int bw, int bh, int pct, u32 c);
 struct md_index { int width, height, n; struct { int off, y; } at[256]; };
 int ui_markdown(Win *w, struct md_index *m, const char *src, int x, int y, int width); // returns bottom y
 
-// ---------------------------------------------------------------- apps/term.c / shell.c
-struct cell { u8 g, fg, bold; };
+// ---------------------------------------------------------------- apps/term.c
+struct cell { u8 g, fg, bg, attr; }; // bg: 0 or colour + 1; attr: A_BOLD...
 struct term {
     Win *win;
-    struct task *task;
+    int leader; // the shell; when it ends, so does the window
     int cols, rows, cx, cy, top, lines, scroll; // cy, top: absolute line numbers
     struct cell *cells, *shown; // shown: what the window has now
     int bar;                    // and the state of its scrollbar
-    int fg, bold, esc, escn, escv[4];
+    int fg, bg, attr, esc, escn, escv[8];
     int keys[64], kr, kw;
-    bool interrupt;
     int refs, fgpg; // fgpg: the process group that has the keyboard, or 0
-    bool raw, eof;
+    bool raw, eof, hidden, escq; // hidden: no cursor; escq: ESC [ ?
+    int cleared; // lines before this one are in use
     char line[512]; // being typed up to len, then waiting to be read up to ready
     int len, ready, taken;
 };
 struct term *term_open(int cols, int rows, const char *first_command);
 void term_write(struct term *t, const char *s, int n);
-int term_getkey(struct term *t);
 int term_read(struct term *t, char *b, int n); // for programs
 struct term *term_ref(struct term *t);
 void term_unref(struct term *t);
 void term_clear(struct term *t);
-void shell_task(void *term);
-void shell_host(const char *cmd); // run without a terminal
-void shell_init(void);
 extern const u32 term_pal[16];
+
+// ---------------------------------------------------------------- apps/control.c
+void control_init(void);
+int control(struct node *cwd, int argc, char **argv, char *reply, int cap);
+void control_host(const char *line); // a command from the web page
 
 // ---------------------------------------------------------------- apps
 struct app { const char *name, *title, *icon, *about; void (*open)(void); };

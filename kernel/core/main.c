@@ -15,7 +15,7 @@ static bool wait_until(u32 t0, u32 ms) {
     while (ticks_ms - t0 < ms) {
         struct event e;
         while (event_pop(&e)) {
-            if (e.type == EV_HOST) shell_host(host_cmd);
+            if (e.type == EV_HOST) control_host(host_cmd);
             else if (e.type == EV_KEY) key_translate(e.key, e.down); // keeps track of Shift and Ctrl
             if (e.type == EV_KEY ? e.down : e.type != EV_HOST && (e.buttons & 1)) return false;
         }
@@ -65,13 +65,13 @@ void kmain(void) {
     gfx_init();
     input_init();
     rnd_seed(now_epoch() * 2654435761u ^ rdtsc());
-    shell_init();
+    control_init();
     show_log();
     if (back.w > 800) {
         app_open("about");
         wins[0]->x = back.w - wins[0]->w - 28;
         wins[0]->y = BAR_H + TITLE_H + 20;
-        struct term *t = term_open(70, 19, "neofetch\n");
+        struct term *t = term_open(70, 19, "neofetch");
         t->win->x = 112;
         t->win->y = MAX(BAR_H + TITLE_H + 60, back.h - t->win->h - 40);
     } else

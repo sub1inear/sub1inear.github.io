@@ -99,6 +99,7 @@ int file_write(struct file *f, const void *b, u32 n) {
         term_write(f->term, b, n);
         return n;
     }
+    if (f->node->null) return n;
     if (f->flags & OPEN_APPEND) f->off = f->node->size;
     if (!fs_write_at(f->node, f->off, b, n)) return f->node->gen ? -E_ROFS : -E_NOSPC;
     f->off += n;

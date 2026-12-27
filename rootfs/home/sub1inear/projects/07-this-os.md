@@ -5,6 +5,7 @@ A 32-bit x86 kernel in C with its own bootloader, scheduler, filesystem, window 
 
 - **Boot:** a two-stage loader reads the kernel from disk, sets a video mode and enters protected mode.
 - **Programs:** each runs in ring 3 with its own memory, and is preempted by the timer. A broken one is stopped, and nothing else notices.
+- **Shell:** `sh` has pipes, job control, functions, arithmetic and `$(...)`, and completes and highlights as you type. About 60 more programs are in `/bin`.
 - **Files:** what you change in your home directory is saved to a second disk, which your browser keeps. A save is complete or it never happened.
 - **Graphics:** software rendering with antialiased text. Only changed parts of the screen are redrawn.
 - **Browser:** Wikipedia articles are drawn by this OS, links and all. Other sites load live in the window, if they allow it.

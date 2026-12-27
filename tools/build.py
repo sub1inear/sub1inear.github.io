@@ -117,6 +117,8 @@ def build_rootfs(posts):
     for p in sorted((ROOT / "rootfs").rglob("*")):
         if p.is_file():
             files["/" + p.relative_to(ROOT / "rootfs").as_posix()] = (now, p.read_text(encoding="utf-8").encode())
+    for p in (ROOT / "user/tests").iterdir():
+        files[f"/usr/share/tests/{p.name}"] = (now, p.read_text(encoding="utf-8").encode())
     for program in (OUT / "bin").iterdir():
         files[f"/bin/{program.name}"] = (now, program.read_bytes())
     for post in posts:
@@ -133,14 +135,19 @@ def build_rootfs(posts):
             kept.parent.mkdir(exist_ok=True)
             kept.write_bytes(convert_image(p))
         files[f"/usr/share/img/{p.stem}"] = (now, kept.read_bytes())
+    names = re.findall(r"^[TC]\((\w+)", (ROOT / "user/bin/tools/tools.def").read_text(), re.M)
+    links = {f"/bin/{name}": "/bin/tools" for name in names}
     dirs = {str(parent).replace("\\", "/") for f in files for parent in Path(f).parents} - {"/"}
     entries = [(d, now, None) for d in dirs] + [(f, t, data) for f, (t, data) in files.items()]
-    blob = struct.pack("<I", len(entries))
+    blob = struct.pack("<I", len(entries) + len(links))
     pad = lambda b: b + b"\0" * (-len(b) % 4)
     for path, stamp, data in sorted(entries, key=lambda e: e[0]):
         name = pad(path.encode() + b"\0")
         blob += struct.pack("<III", stamp, 0xffffffff if data is None else len(data), len(name)) + name
         blob += pad(data or b"")
+    for path, target in sorted(links.items()):
+        name = pad(path.encode() + b"\0")
+        blob += struct.pack("<III", now, 0xfffffffe, len(name)) + name + pad(target.encode() + b"\0")
     (OUT / "rootfs.bin").write_bytes(blob)
 
 # ---- kernel, disk image, site -------------------------------------------------------
@@ -157,16 +164,18 @@ def compile_all(sources, folder, *flags):
     return objects
 
 def build_programs():
-    """user/bin/NAME.c, linked with everything in user/lib, becomes /bin/NAME."""
+    """user/bin/NAME.c or the files in user/bin/NAME/, linked with user/lib, become /bin/NAME."""
     flags = [f"-I{ROOT / 'user/include'}", f"-I{ROOT / 'user/lib'}", f"-I{ROOT / 'kernel'}", "-ffunction-sections", "-fdata-sections"]
     lib = compile_all(sorted((ROOT / "user/lib").glob("*.[cS]")), OUT / "user/lib", *flags)
-    programs = compile_all(sorted((ROOT / "user/bin").glob("*.c")), OUT / "user/bin", *flags)
+    programs = {o.name.removesuffix(".c.o"): [o] for o in compile_all(sorted((ROOT / "user/bin").glob("*.c")), OUT / "user/bin", *flags)}
+    for folder in filter(Path.is_dir, (ROOT / "user/bin").iterdir()):
+        programs[folder.name] = compile_all(sorted(folder.glob("*.c")), OUT / "user/bin" / folder.name, *flags)
     shutil.rmtree(OUT / "bin", ignore_errors=True)
     (OUT / "bin").mkdir()
-    link = lambda o: run("ld.lld", "-m", "elf_i386", "--image-base=0x40000000", "-z", "max-page-size=4096", "--gc-sections",
-                         "-s", o, *lib, "-o", OUT / "bin" / o.name.removesuffix(".c.o"))
+    link = lambda name, objects: run("ld.lld", "-m", "elf_i386", "--image-base=0x40000000", "-z", "max-page-size=4096", "--gc-sections",
+                         "-s", *objects, *lib, "-o", OUT / "bin" / name)
     with ThreadPoolExecutor() as pool:
-        list(pool.map(link, programs))
+        list(pool.map(link, programs.keys(), programs.values()))
 
 def build_image():
     objects = compile_all(sorted((ROOT / "kernel").rglob("*.[cS]")), OUT / "kernel",

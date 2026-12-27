@@ -2,6 +2,13 @@
 #ifndef _UNISTD_H
 #define _UNISTD_H
 #include <stddef.h>
+#ifndef __noreturn
+#ifdef __clang__
+#define __noreturn __attribute__((noreturn))
+#else
+#define __noreturn
+#endif
+#endif
 extern char **environ;
 struct stat { unsigned st_ino, st_size, st_mtime, st_isdir, st_istty; };
 struct dirent { unsigned d_isdir, d_size, d_mtime; char d_name[48]; };
@@ -33,7 +40,7 @@ int closedir(DIR *d);
 int fork(void), getpid(void), getppid(void), setpgid(int pid, int group), getpgid(int pid);
 int execve(const char *path, char *const argv[], char *const envp[]), execvp(const char *file, char *const argv[]);
 int wait(int *status), waitpid(int pid, int *status, int flags);
-void _exit(int status);
+__noreturn void _exit(int status);
 void *sbrk(int by);
 unsigned sleep(unsigned seconds);
 int msleep(unsigned ms), sync(void);

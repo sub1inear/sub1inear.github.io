@@ -1,6 +1,13 @@
 #ifndef _STDLIB_H
 #define _STDLIB_H
 #include <stddef.h>
+#ifndef __noreturn
+#ifdef __clang__
+#define __noreturn __attribute__((noreturn))
+#else
+#define __noreturn
+#endif
+#endif
 #define EXIT_SUCCESS 0
 #define EXIT_FAILURE 1
 #define RAND_MAX 32767
@@ -15,7 +22,8 @@ int rand(void);
 void srand(unsigned seed);
 void *malloc(size_t n), *calloc(size_t n, size_t size), *realloc(void *p, size_t n);
 void free(void *p);
-void abort(void), exit(int status);
+__noreturn void abort(void);
+__noreturn void exit(int status);
 int atexit(void (*f)(void));
 char *getenv(const char *name);
 int setenv(const char *name, const char *value, int replace), unsetenv(const char *name);

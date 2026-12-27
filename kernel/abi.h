@@ -8,7 +8,7 @@ enum {
     SYS_exit = 1, SYS_fork, SYS_exec, SYS_wait, SYS_getpid, SYS_getppid, SYS_kill, SYS_signal, SYS_sigreturn,
     SYS_setpgid, SYS_getpgid, SYS_sbrk, SYS_sleep, SYS_time, SYS_ticks, SYS_yield,
     SYS_open, SYS_close, SYS_read, SYS_write, SYS_seek, SYS_stat, SYS_fstat, SYS_readdir, SYS_mkdir, SYS_unlink,
-    SYS_rename, SYS_chdir, SYS_getcwd, SYS_pipe, SYS_dup, SYS_dup2, SYS_setcloexec, SYS_tty, SYS_sync,
+    SYS_rename, SYS_chdir, SYS_getcwd, SYS_pipe, SYS_dup, SYS_dup2, SYS_setcloexec, SYS_tty, SYS_sync, SYS_control,
     SYS_COUNT
 };
 
@@ -34,6 +34,7 @@ enum {
 enum { WAIT_NOHANG = 1, WAIT_STOPPED = 2 };
 
 // time(out): out[0] is UTC in seconds since 1970, out[1] the local offset in minutes
+// control(argv, reply, cap): a request to the desktop, see apps/control.c
 // tty(fd, op, arg)
 enum {
     TTY_SIZE,  // returns rows << 16 | columns

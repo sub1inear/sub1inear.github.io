@@ -202,6 +202,7 @@ static int gen_kmsg(char *b, int cap) {
     memcpy(b, klog_buf, n);
     return n;
 }
+static int gen_null(char *b, int cap) { (void)b, (void)cap; return 0; }
 static int gen_version(char *b, int cap) {
     return snprintf(b, cap, OS_NAME " " OS_VERSION " i686, built with " __VERSION__ "\n");
 }
@@ -213,7 +214,8 @@ static void from_image(struct node *n) {
     for (int i = 0; i < n->nkids; i++) from_image(n->kids[i]);
 }
 // Blob: u32 count, then per file: u32 mtime, u32 size, u32 pathlen, path
-// (NUL-padded to 4), data (padded to 4). Parents come before children.
+// (NUL-padded to 4), data (padded to 4). Parents come before children. Size -1
+// means a directory; -2 another name for the file whose path follows.
 void fs_init(void) {
     fs_root = kmalloc(sizeof *fs_root);
     fs_root->dir = true;
@@ -227,6 +229,13 @@ void fs_init(void) {
         struct node *n = fs_create(NULL, path, dir);
         n->mtime = h[0];
         p = (const u8 *)path + h[2];
+        if (h[1] == 0xfffffffe) {
+            struct node *same = fs_find(NULL, (const char *)p);
+            n->data = same->data;
+            n->size = same->size;
+            p += (strlen((const char *)p) + 4) & ~3u;
+            continue;
+        }
         if (dir) continue;
         n->data = (u8 *)p;
         n->size = h[1];
@@ -240,6 +249,11 @@ void fs_init(void) {
     fs_create(NULL, "/proc", true);
     for (int i = 0; i < LEN(proc); i++) fs_create(NULL, proc[i].path, false)->gen = proc[i].gen;
     fs_create(NULL, "/tmp", true);
+    fs_create(NULL, "/dev", true);
+    struct node *null = fs_create(NULL, "/dev/null", false);
+    null->gen = gen_null;
+    null->null = true;
+    fs_create(NULL, "/dev/tty", false)->gen = gen_null; // opening it is up to proc.c
     from_image(fs_root);
     klog("fs: %u entries, %u KiB", count, bytes / 1024);
 }

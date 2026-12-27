@@ -1,4 +1,5 @@
 # Run me with: sh demo.sh
+cd ~
 echo "The kernel log:"
 dmesg | tail -n 4
 echo

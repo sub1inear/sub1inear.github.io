@@ -470,7 +470,7 @@ static void on_mouse(struct event *e) {
 }
 static void handle(struct event *e) {
     if (e->type == EV_MOUSE) on_mouse(e);
-    else if (e->type == EV_HOST) shell_host(host_cmd);
+    else if (e->type == EV_HOST) control_host(host_cmd);
     else {
         int k = key_translate(e->key, e->down);
         Win *w = top_win();

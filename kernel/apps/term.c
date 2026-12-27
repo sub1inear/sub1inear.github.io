@@ -12,22 +12,67 @@ static struct cell *row(struct term *t, int line) { return t->cells + line % t->
 static void newline(struct term *t) {
     t->cx = 0;
     t->cy++;
-    memset(row(t, t->cy), 0, t->cols * sizeof(struct cell));
+    if (t->cy >= t->cleared) { // else the cursor was moved up, and there is text here
+        memset(row(t, t->cy), 0, t->cols * sizeof(struct cell));
+        t->cleared = t->cy + 1;
+    }
     if (t->cy - t->top >= t->rows) t->top = t->cy - t->rows + 1;
 }
 void term_clear(struct term *t) {
+    t->cy = MAX(t->cy, t->cleared - 1);
     int top = t->cy + 1;
     for (int i = 0; i < t->rows; i++) newline(t);
     t->top = t->cy = top;
     t->win->dirty = true;
 }
+enum { A_BOLD = 1, A_INVERSE = 2, A_UNDER = 4, A_CURSOR = 8 }; // cursor: times 1 or 2
 static void sgr(struct term *t) {
     for (int i = 0; i <= t->escn; i++) {
         int v = t->escv[i];
-        if (v == 0) t->fg = 7, t->bold = 0;
-        else if (v == 1) t->bold = 1;
+        if (v == 0) t->fg = 7, t->bg = t->attr = 0;
+        else if (v == 1) t->attr |= A_BOLD;
+        else if (v == 4) t->attr |= A_UNDER;
+        else if (v == 7) t->attr |= A_INVERSE;
+        else if (v == 22) t->attr &= ~A_BOLD;
+        else if (v == 27) t->attr &= ~A_INVERSE;
+        else if (v == 39) t->fg = 7;
+        else if (v == 49) t->bg = 0;
+        else if (v >= 40 && v < 48) t->bg = v - 39;
+        else if (v >= 100 && v < 108) t->bg = v - 91;
         else if (v >= 30 && v < 38) t->fg = v - 30;
         else if (v >= 90 && v < 98) t->fg = v - 82;
+    }
+}
+static void blank(struct term *t, int line, int from, int to) {
+    if (line > t->cy && line >= t->cleared) return; // never written
+    memset(row(t, line) + from, 0, MAX(0, to - from) * sizeof(struct cell));
+}
+static void go(struct term *t, int line, int col) { // stays on the screen
+    int last = MAX(t->cy, t->cleared - 1), to = CLAMP(line, t->top, t->top + t->rows - 1);
+    for (int i = last + 1; i <= to; i++) memset(row(t, i), 0, t->cols * sizeof(struct cell));
+    t->cleared = MAX(t->cleared, MAX(last, to) + 1);
+    t->cy = to;
+    t->cx = CLAMP(col, 0, t->cols - 1);
+}
+static void escape(struct term *t, char c) {
+    int a = t->escv[0], n = MAX(a, 1), end = t->top + t->rows;
+    switch (c) {
+    case 'm': sgr(t); break;
+    case 'A': go(t, t->cy - n, t->cx); break;
+    case 'B': go(t, t->cy + n, t->cx); break;
+    case 'C': go(t, t->cy, t->cx + n); break;
+    case 'D': go(t, t->cy, t->cx - n); break;
+    case 'G': go(t, t->cy, n - 1); break;
+    case 'H': case 'f': go(t, t->top + n - 1, MAX(t->escv[1], 1) - 1); break;
+    case 'J':
+        if (a == 2) for (int i = t->top; i < end; i++) blank(t, i, 0, t->cols);
+        else if (a == 0) {
+            blank(t, t->cy, t->cx, t->cols);
+            for (int i = t->cy + 1; i < end; i++) blank(t, i, 0, t->cols);
+        }
+        break;
+    case 'K': blank(t, t->cy, a ? 0 : t->cx, a == 1 ? t->cx + 1 : t->cols); break;
+    case 'h': case 'l': if (t->escq && a == 25) t->hidden = c == 'l'; break;
     }
 }
 void term_write(struct term *t, const char *s, int n) {
@@ -37,14 +82,16 @@ void term_write(struct term *t, const char *s, int n) {
             char c = *s++;
             if (t->esc == 1) {
                 t->esc = c == '[' ? 2 : 0;
+                t->escq = false;
                 t->escn = 0;
                 memset(t->escv, 0, sizeof t->escv);
             } else if (c >= '0' && c <= '9')
                 t->escv[t->escn] = t->escv[t->escn] * 10 + c - '0';
+            else if (c == '?') t->escq = true;
             else if (c == ';')
                 t->escn = MIN(t->escn + 1, LEN(t->escv) - 1);
             else {
-                if (c == 'm') sgr(t);
+                escape(t, c);
                 t->esc = 0;
             }
             continue;
@@ -59,19 +106,11 @@ void term_write(struct term *t, const char *s, int n) {
             s++;
             continue;
         }
-        row(t, t->cy)[t->cx] = (struct cell){utf8_glyph(&s), t->fg, t->bold};
+        row(t, t->cy)[t->cx] = (struct cell){utf8_glyph(&s), t->fg, t->bg, t->attr};
         if (++t->cx >= t->cols) newline(t);
     }
     t->win->dirty = true;
 }
-int term_getkey(struct term *t) {
-    for (;;) {
-        if (current->kill) task_exit();
-        if (t->kr != t->kw) return t->keys[t->kr++ % LEN(t->keys)];
-        task_block();
-    }
-}
-
 struct term *term_ref(struct term *t) {
     if (t) t->refs++;
     return t;
@@ -133,7 +172,7 @@ static void resize(Win *w) {
     t->rows = MAX(4, (w->h - 2 * PAD) / CH);
     if (t->cols != old.cols) {
         t->cells = kmalloc(t->lines * t->cols * sizeof(struct cell));
-        for (int i = MAX(0, t->cy - t->lines + 1); i <= t->cy; i++)
+        for (int i = MAX(0, t->cy - t->lines + 1); i < MAX(t->cy + 1, t->cleared); i++)
             memcpy(row(t, i), row(&old, i), MIN(t->cols, old.cols) * sizeof(struct cell));
         kfree(old.cells);
         t->cx = MIN(t->cx, t->cols - 1);
@@ -166,21 +205,26 @@ static void draw(Win *w) {
     int first = t->top - t->scroll, lo = t->rows, hi = -1;
     bool focus = wins[nwins - 1] == w;
     for (int j = 0; j < t->rows; j++) {
-        struct cell *c = first + j <= t->cy ? row(t, first + j) : NULL, *old = t->shown + j * t->cols;
+        struct cell *c = first + j < MAX(t->cy + 1, t->cleared) ? row(t, first + j) : NULL, *old = t->shown + j * t->cols;
         for (int i = 0; i < t->cols; i++, old++) {
-            int cursor = first + j == t->cy && i == t->cx ? 1 + focus : 0;
-            struct cell now = {0, 0, cursor << 1};
-            if (c && c[i].g) now = (struct cell){c[i].g, c[i].fg, c[i].bold | cursor << 1};
-            if (now.g == old->g && now.fg == old->fg && now.bold == old->bold) continue;
+            int cursor = first + j == t->cy && i == t->cx && !t->hidden ? 1 + focus : 0;
+            struct cell now = {0};
+            if (c && c[i].fg) now = c[i];
+            now.attr |= cursor * A_CURSOR;
+            if (!memcmp(&now, old, sizeof now)) continue;
             *old = now;
             lo = MIN(lo, j);
             hi = j;
             int x = PAD + i * CW, y = PAD + j * CH;
             clip_set(s, x, y, CW, CH);
-            fill(s, x, y, CW, CH, C_TERM);
+            u32 fg = term_pal[now.fg & 15], bg = now.bg ? term_pal[(now.bg - 1) & 15] : C_TERM;
+            if (now.bg == 1) bg = C_BG;
+            if (now.attr & A_INVERSE) { u32 swap = fg; fg = bg; bg = swap; }
+            fill(s, x, y, CW, CH, bg);
+            if (now.attr & A_UNDER) fill(s, x, y + CH - 2, CW, 1, fg);
             if (cursor == 2) fill(s, x, y, CW, CH - 1, C_ORANGE);
             if (cursor == 1) frame(s, x, y, CW, CH - 1, C_EDGE);
-            draw_glyph(s, now.bold & 1 ? &F_BOLD : &F_TEXT, x, y, now.g, cursor == 2 ? C_BG : term_pal[now.fg & 15]);
+            draw_glyph(s, now.attr & A_BOLD ? &F_BOLD : &F_TEXT, x, y, now.g, cursor == 2 ? C_BG : fg);
         }
     }
     clip_reset(s);
@@ -193,7 +237,6 @@ static void key(Win *w, int k) {
     if (k == K_PGUP) { t->scroll += t->rows / 2; return; }
     if (k == K_PGDN) { t->scroll -= t->rows / 2; return; }
     t->scroll = 0;
-    if (k == (K_CTRL | 'c')) t->interrupt = true;
     int sig = !t->fgpg || t->raw ? 0 : k == (K_CTRL | 'c') ? SIG_INT : k == (K_CTRL | 'z') ? SIG_TSTP
               : k == (K_CTRL | '|') ? SIG_QUIT : 0; // backslash; ctrl folds it to |
     if (sig) {
@@ -204,13 +247,10 @@ static void key(Win *w, int k) {
         return;
     }
     if (t->kw - t->kr < LEN(t->keys)) t->keys[t->kw++ % LEN(t->keys)] = k;
-    task_wake(t->task);
     wakeup(t);
 }
-static void closed(Win *w) { // the shell task frees the terminal on its way out
+static void closed(Win *w) { // programs may still hold on to the terminal
     struct term *t = w->data;
-    t->task->kill = true;
-    t->task->state = T_DEAD;
     kfree(t->cells);
     kfree(t->shown);
     t->win = NULL;
@@ -233,8 +273,16 @@ struct term *term_open(int cols, int rows, const char *first_command) {
     t->cells = kmalloc(16);
     t->cy = 0;
     resize(w);
-    t->task = task_spawn("sh", shell_task, t);
-    if (first_command)
-        for (const char *p = first_command; *p; p++) t->keys[t->kw++ % LEN(t->keys)] = *p;
+    struct node *sh = fs_find(NULL, "/bin/sh");
+    struct file *tty = file_tty(t), *fds[] = {tty, tty, tty};
+    char *argv[] = {"sh", "-i", "-c", (char *)first_command}; // runs it, then asks for more
+    int err = 0;
+    struct proc *p = sh ? proc_spawn(sh, first_command ? 4 : 1, argv, fs_find(NULL, HOME), t, fds, &err) : NULL;
+    file_close(tty);
+    if (p) {
+        p->ppid = 0;
+        t->leader = t->fgpg = p->pid;
+    } else
+        term_write(t, "There is no /bin/sh.", 20);
     return t;
 }
