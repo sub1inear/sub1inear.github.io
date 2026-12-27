@@ -6,6 +6,7 @@ A 32-bit x86 kernel in C with its own bootloader, scheduler, filesystem, window 
 - **Boot:** a two-stage loader reads the kernel from disk, sets a video mode and enters protected mode.
 - **Programs:** each runs in ring 3 with its own memory, and is preempted by the timer. A broken one is stopped, and nothing else notices.
 - **Shell:** `sh` has pipes, job control, functions, arithmetic and `$(...)`, and completes and highlights as you type. About 60 more programs are in `/bin`.
+- **C compiler:** `cc` turns ANSI C into programs, right here. It has its own preprocessor, code generator and linker, and compiles itself from `/usr/src/cc`. Try `cc -run life.c`, or Run in the editor.
 - **Files:** what you change in your home directory is saved to a second disk, which your browser keeps. A save is complete or it never happened.
 - **Desktop:** every icon is a file in `~/Desktop`. Move, rename or delete them, there or with `mv` and `rm`.
 - **Graphics:** software rendering with antialiased text. Only changed parts of the screen are redrawn.

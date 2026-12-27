@@ -16,7 +16,19 @@ _start:                        # the kernel leaves argc, argv and envp on the st
     call exit
 
 .text
-.global __sigreturn, __syscall, setjmp, longjmp
+.global __sigreturn, __syscall, setjmp, longjmp, __ftoi
+__ftoi:                        # /bin/cc: the top of the FPU's stack to EAX, cut off
+    sub $16, %esp
+    fnstcw (%esp)
+    movzwl (%esp), %eax
+    or $0x0c00, %eax
+    mov %ax, 4(%esp)
+    fldcw 4(%esp)
+    fistpll 8(%esp)            # 64 bits, so that every unsigned fits
+    fldcw (%esp)
+    mov 8(%esp), %eax
+    add $16, %esp
+    ret
 __sigreturn:                   # signal handlers return here
     mov $9, %eax               # SYS_sigreturn
     int $0x80

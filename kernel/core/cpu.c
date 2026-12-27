@@ -142,6 +142,7 @@ static int translate(int sc, bool down, bool *shifted) {
     case 0xd3: return K_DEL;
     case 0x3b: return K_F1;
     case 0x3c: return K_F2;
+    case 0x3f: return K_F5;
     case 0x9c: return '\n';
     case 0xb5: return '/';
     }

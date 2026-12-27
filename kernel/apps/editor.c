@@ -92,6 +92,17 @@ static void save(Win *w) {
     e->saved = e->ndone;
     toast("Saved %s", e->path);
 }
+static void run(Win *w) { // compiles and runs a C program in a terminal
+    struct editor *e = w->data;
+    char cmd[600] = "cc -run '";
+    int n = strlen(cmd);
+    if (modified(e)) save(w);
+    for (const char *p = e->path; *p && n < (int)sizeof cmd - 6; p++)
+        if (*p == '\'') memcpy(cmd + n, "'\\''", 4), n += 4;
+        else cmd[n++] = *p;
+    strlcpy(cmd + n, "'", sizeof cmd - n);
+    term_open(80, 24, cmd);
+}
 static void find_next(struct editor *e) {
     int n = strlen(e->find.s);
     if (!n) return;
@@ -127,6 +138,11 @@ static void draw(Win *w) {
     x += ui_button_w("Undo") + 6;
     if (ui_button(w, x, 5, "Find", e->finding)) e->finding = !e->finding, w->dirty = true;
     x += ui_button_w("Find") + 14;
+    if (e->code && e->path[strlen(e->path) - 1] == 'c') {
+        x -= 8;
+        if (ui_button(w, x, 5, "Run", false)) { run(w); return; }
+        x += ui_button_w("Run") + 14;
+    }
     int sel = to(e) - from(e);
     if (sel) textf(s, &F_TEXT, x, 10, C_DIM, "%d selected", sel);
     else textf(s, &F_TEXT, x, 10, C_DIM, "line %d, column %d", cur + 1, col + 1);
@@ -218,6 +234,7 @@ static void key(Win *w, int k) {
         return;
     }
     if (k == (K_CTRL | 's')) save(w);
+    else if (k == K_F5 && e->code) run(w);
     else if (k == (K_CTRL | 'a')) e->mark = 0, e->pos = e->len, e->follow = false;
     else if (k == (K_CTRL | 'c')) copy(e);
     else if (k == (K_CTRL | 'x')) copy(e), replace(e, "", 0);

@@ -119,6 +119,16 @@ def build_rootfs(posts):
             files["/" + p.relative_to(ROOT / "rootfs").as_posix()] = (now, p.read_text(encoding="utf-8").encode())
     for p in (ROOT / "user/tests").iterdir():
         files[f"/usr/share/tests/{p.name}"] = (now, p.read_text(encoding="utf-8").encode())
+    # For the C compiler: headers, the library, and its own source.
+    for p in (ROOT / "user/include").rglob("*.h"):
+        files["/usr/include/" + p.relative_to(ROOT / "user/include").as_posix()] = (now, p.read_text(encoding="utf-8").encode())
+    for p in (ROOT / "user/bin/cc").iterdir():
+        files[f"/usr/src/cc/{p.name}"] = (now, p.read_text(encoding="utf-8").encode())
+    library = b"!<arch>\n"
+    for p in sorted((OUT / "user/lib").glob("*.o")):
+        data = p.read_bytes()
+        library += f"{p.name + '/':<16}{0:<12}{0:<6}{0:<6}{'644':<8}{len(data):<10}`\n".encode() + data + b"\n" * (len(data) & 1)
+    files["/usr/lib/libc.a"] = (now, library)
     for program in (OUT / "bin").iterdir():
         files[f"/bin/{program.name}"] = (now, program.read_bytes())
     for post in posts:

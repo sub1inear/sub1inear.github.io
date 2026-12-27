@@ -108,7 +108,7 @@ extern char host_cmd[128]; // set by event_pop for EV_HOST
 extern bool host_present; // the web page has spoken to us
 extern bool key_held[256];
 
-enum { K_UP = 256, K_DOWN, K_LEFT, K_RIGHT, K_HOME, K_END, K_PGUP, K_PGDN, K_DEL, K_F1, K_F2, K_CTRL = 0x1000, K_SHIFT = 0x2000 }; // K_SHIFT: with arrows and such, for windows that ask
+enum { K_UP = 256, K_DOWN, K_LEFT, K_RIGHT, K_HOME, K_END, K_PGUP, K_PGDN, K_DEL, K_F1, K_F2, K_F5, K_CTRL = 0x1000, K_SHIFT = 0x2000 }; // K_SHIFT: with arrows and such, for windows that ask
 // Feed every key event in order. Returns ASCII, K_*, or 0; ctrl-c is K_CTRL|'c'.
 int key_translate(int scancode, bool down);
 

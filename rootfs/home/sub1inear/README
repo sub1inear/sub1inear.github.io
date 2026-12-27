@@ -4,4 +4,5 @@ Welcome. This is a real (small) operating system.
   open            every app
   ls blog         posts from the old site
   cat about.md    or just: about
+  cc -run life.c  compile and run a C program
   sh demo.sh      a short tour

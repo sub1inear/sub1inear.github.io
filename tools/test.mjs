@@ -140,6 +140,7 @@ const scenarios = {
   library: () => script("library", "ctest"),
   shell: () => script("shell", "sh /usr/share/tests/sh.sh"),
   tools: () => script("tools", "sh /usr/share/tests/tools.sh"),
+  compiler: () => script("compiler", "sh /usr/share/tests/cc.sh"), // the C language, and cc compiling itself
   async disk() { // /home survives reboots, half-finished saves and a full disk
     const { Disk } = await import(new URL("web/disk.js", root));
     const disk = new Disk(new ArrayBuffer(4 << 20)), m = await machine("disk", 1280, 720, disk);
@@ -257,6 +258,15 @@ const scenarios = {
     await sleep(200);
     await m.type("; cat /tmp/o\n");
     ok(await m.readFile("/tmp/o") === "from outside", "pasted into the terminal");
+    m.host("edit 'it is.c'");
+    await sleep(300);
+    await m.type('int puts(const char *);\nint main(void) { return puts("built here") < 0; }\n');
+    await m.scan(0x3f, 0xbf); // F5 saves, compiles and runs it
+    await sleep(1500);
+    m.shot("run");
+    m.host("ls > /tmp/l");
+    await sleep(200);
+    ok((await m.readFile("/tmp/l")).includes("it is.c"), "saved before it ran");
     ok(!m.log.includes("panic"), "no panic");
   },
   async apps() { // calculator, paint and the image viewer
