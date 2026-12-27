@@ -27,7 +27,7 @@ R(open) {
     if (!strcmp(argv[1], "blog") && argc > 2) { open_reader(HOME "/blog", "blog", argv[2]); return 0; }
     if (app_open(argv[1])) return 0;
     struct node *n = fs_find(cwd, argv[1]);
-    if (!n || n->dir) { say(r, "open: %s: no such app or file\n", argv[1]); return 1; }
+    if (!n) { say(r, "open: %s: no such app or file\n", argv[1]); return 1; }
     open_file(n);
     return 0;
 }
@@ -82,7 +82,7 @@ R(notify) {
 }
 R(tz) {
     UNUSED;
-    if (argc > 1) tz_minutes = CLAMP(atoi(argv[1]), -900, 900);
+    if (argc > 1) settings_page_tz(CLAMP(atoi(argv[1]), -900, 900));
     else say(r, "UTC%s%d minutes\n", tz_minutes < 0 ? "" : "+", tz_minutes);
     return 0;
 }
@@ -97,8 +97,9 @@ R(host) {
 }
 R(reset) {
     UNUSED;
+    if (argc == 2 && !strcmp(argv[1], "--desktop")) { desktop_reset(); return 0; }
     if (argc != 2 || strcmp(argv[1], "--all")) {
-        say(r, "reset --all removes every file you made or changed, then reboots\n");
+        say(r, "reset --desktop   icons, settings and windows; your files stay\nreset --all       everything you made or changed, then reboot\n");
         return 1;
     }
     disk_erase();

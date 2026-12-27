@@ -53,7 +53,7 @@ static void ed_draw(Win *w) {
                 int g = utf8_glyph(&q);
                 if (c >= e->left && c < e->left + cols) draw_glyph(s, &F_TEXT, 48 + (c - e->left) * 8, y, g, C_TEXT);
             }
-            if (line == cur) fill(s, 47 + (col - e->left) * 8, y, 2, 18, C_ORANGE);
+            if (line == cur) fill(s, 47 + (col - e->left) * 8, y, 2, 18, C_ACCENT);
         }
         p = end + 1;
     }

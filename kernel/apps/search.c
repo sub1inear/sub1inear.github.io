@@ -45,7 +45,7 @@ static void race_draw(Win *w) {
             if (r->mid >= 0) fill(s, x + POS(r->mid) - 1, by - 3, 3, 24, done ? C_GREEN : C_YELLOW);
         } else
             fill(s, x, by, MAX(r->lin ? 2 : 0, POS(r->lin)), 18, 0x27486d);
-        fill(s, x + POS(r->target), by + 18, 2, 5, C_ORANGE);
+        fill(s, x + POS(r->target), by + 18, 2, 5, C_ACCENT);
     }
     if (ui_button(w, x, y, "Race again", true)) race_start(r);
     int sx = x + 130;

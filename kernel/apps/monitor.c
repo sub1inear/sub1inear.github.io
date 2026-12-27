@@ -15,7 +15,7 @@ static void mon_draw(Win *w) {
     }
     int x = 16, y = 12, cw = w->w - 32, gh = 84, now = m->n ? m->cpu[(m->n - 1) % LEN(m->cpu)] : 0;
     text(s, &F_BOLD, x, y, "CPU", C_WHITE);
-    textf(s, &F_TEXT, x + 40, y, C_ORANGE, "%d%%", now);
+    textf(s, &F_TEXT, x + 40, y, C_ACCENT, "%d%%", now);
     y += 24;
     fill(s, x, y, cw, gh, C_PANEL);
     for (int i = 1; i < 4; i++) fill(s, x, y + gh * i / 4, cw, 1, C_RAISED);
@@ -23,8 +23,8 @@ static void mon_draw(Win *w) {
         int i = m->n - LEN(m->cpu) + px * LEN(m->cpu) / cw;
         if (i < 0) continue;
         int h = m->cpu[i % LEN(m->cpu)] * (gh - 2) / 100 + 1;
-        fill_a(s, x + px, y + gh - h, 1, h, C_RUST, 130);
-        fill(s, x + px, y + gh - h, 1, 2, C_ORANGE);
+        fill_a(s, x + px, y + gh - h, 1, h, C_ACCENT_DIM, 130);
+        fill(s, x + px, y + gh - h, 1, 2, C_ACCENT);
     }
     y += gh + 12;
     text(s, &F_BOLD, x, y, "Memory", C_WHITE);

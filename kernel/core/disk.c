@@ -296,6 +296,11 @@ static void sync_task(void *arg) {
         else if (ticks_ms - changed_at > (full ? 5000 : 400) || ticks_ms - since > 3000) disk_sync(), since = ticks_ms;
     }
 }
+bool disk_usage(u32 *in_use, u32 *total) {
+    *in_use = nused * BLOCK;
+    *total = nblocks * BLOCK;
+    return usable;
+}
 // Forgets everything that was ever saved. The next boot starts afresh.
 void disk_erase(void) {
     if (!usable) return;

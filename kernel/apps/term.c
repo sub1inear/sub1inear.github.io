@@ -5,8 +5,9 @@
 #define CH 18
 #define PAD 8
 #define C_TERM 0x111112
-const u32 term_pal[16] = {0x43474b, C_RED,    C_GREEN,  C_YELLOW, C_BLUE,   0xb57edc, 0x55b8b0, C_TEXT,
-                          C_DIM,    0xf07f6c, 0x66d977, 0xffdc73, 0x7db2f0, 0xd0a5ee, 0x7fd6cf, C_ORANGE};
+static const u32 pal[16] = {0x43474b, C_RED,    C_GREEN,  C_YELLOW, C_BLUE,   0xb57edc, 0x55b8b0, C_TEXT,
+                          C_DIM,    0xf07f6c, 0x66d977, 0xffdc73, 0x7db2f0, 0xd0a5ee, 0x7fd6cf, 0};
+static u32 colour(int i) { return i == 15 ? C_ACCENT : pal[i]; } // bright white is the accent
 
 static struct cell *row(struct term *t, int line) { return t->cells + line % t->lines * t->cols; }
 static void newline(struct term *t) {
@@ -217,12 +218,12 @@ static void draw(Win *w) {
             hi = j;
             int x = PAD + i * CW, y = PAD + j * CH;
             clip_set(s, x, y, CW, CH);
-            u32 fg = term_pal[now.fg & 15], bg = now.bg ? term_pal[(now.bg - 1) & 15] : C_TERM;
+            u32 fg = colour(now.fg & 15), bg = now.bg ? colour((now.bg - 1) & 15) : C_TERM;
             if (now.bg == 1) bg = C_BG;
             if (now.attr & A_INVERSE) { u32 swap = fg; fg = bg; bg = swap; }
             fill(s, x, y, CW, CH, bg);
             if (now.attr & A_UNDER) fill(s, x, y + CH - 2, CW, 1, fg);
-            if (cursor == 2) fill(s, x, y, CW, CH - 1, C_ORANGE);
+            if (cursor == 2) fill(s, x, y, CW, CH - 1, C_ACCENT);
             if (cursor == 1) frame(s, x, y, CW, CH - 1, C_EDGE);
             draw_glyph(s, now.attr & A_BOLD ? &F_BOLD : &F_TEXT, x, y, now.g, cursor == 2 ? C_BG : fg);
         }

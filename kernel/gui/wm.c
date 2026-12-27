@@ -11,15 +11,18 @@ static struct { int x, y, w, h; } dmg[24];
 static int ndmg;
 static enum { D_NONE, D_MOVE, D_SIZE, D_WIDGET } drag;
 static int drag_dx, drag_dy;
-static Win *drag_win;
+static Win *drag_win, *want_context;
 static char toast_msg[160];
 static u32 toast_until;
-static int hot_icon = -1, hot_bar = -1;
+static int hot_bar = -1;
+static bool restyle, on_desktop; // on_desktop: the button went down there
+bool desktop_restart;
+void desktop_restyle(void) { restyle = true; }
 
 #define RADIUS 7
 #define SHADOW 14
 
-static void damage(int x, int y, int w, int h) {
+void damage(int x, int y, int w, int h) {
     int x1 = MIN(x + w, back.w), y1 = MIN(y + h, back.h);
     x = MAX(x, 0);
     y = MAX(y, 0);
@@ -101,10 +104,16 @@ Win *win_new(const char *app, const char *title, int w, int h, void (*draw)(Win 
     damage_bar();
     return n;
 }
+void win_place(Win *w, int x, int y) {
+    damage_win(w);
+    w->x = x;
+    w->y = y;
+    damage_win(w);
+}
 static void win_resize(Win *w, int nw, int nh) {
     nw = MAX(nw, w->minw);
     nh = MAX(nh, w->minh);
-    if (nw == w->w && nh == w->h) return;
+    if (w->fixed || (nw == w->w && nh == w->h)) return;
     damage_win(w);
     kfree(w->s.px);
     w->w = nw;
@@ -114,6 +123,7 @@ static void win_resize(Win *w, int nw, int nh) {
     damage_win(w);
 }
 static void win_maximize(Win *w) {
+    if (w->fixed) return;
     damage_win(w);
     if (w->maximized) {
         w->x = w->rx;
@@ -131,11 +141,14 @@ static void win_maximize(Win *w) {
     w->maximized = !w->maximized;
     damage_win(w);
 }
+static void menu_close(void);
 static void win_destroy(int i) {
     Win *w = wins[i];
+    menu_close();
     damage_win(w);
     damage_bar();
     if (drag_win == w) drag = D_NONE, drag_win = NULL;
+    if (want_context == w) want_context = NULL;
     for (; i < nwins - 1; i++) wins[i] = wins[i + 1];
     nwins--;
     if (w->closed) w->closed(w);
@@ -161,46 +174,51 @@ void open_url(const char *url) {
     toast("→ %s", url);
 }
 
-// ---- desktop --------------------------------------------------------------------
-#define ICON_W 88
-#define ICON_H 67
-static void icon_pos(int i, int *x, int *y) {
-    if (back.w > 800) {
-        int rows = MAX(1, (back.h - BAR_H - 16) / ICON_H);
-        *x = 10 + i / rows * ICON_W;
-        *y = BAR_H + 12 + i % rows * ICON_H;
-    } else {
-        int cols = MAX(1, (back.w - 8) / ICON_W);
-        *x = (back.w - cols * ICON_W) / 2 + i % cols * ICON_W;
-        *y = BAR_H + 12 + i / cols * ICON_H;
+// ---- menus ------------------------------------------------------------------------
+static struct { struct menu_item items[12]; int n, x, y, w, h, hot; Win *win; } menu;
+#define MENU_ROW 26
+static int item_h(int i) { return menu.items[i].label ? MENU_ROW : 9; }
+static void damage_menu(void) { damage(menu.x - 4, menu.y - 4, menu.w + 12, menu.h + 12); }
+static void menu_close(void) { if (menu.n) damage_menu(), menu.n = 0; }
+void menu_open(const struct menu_item *items, int n, Win *w) {
+    menu_close();
+    menu.n = MIN(n, LEN(menu.items));
+    memcpy(menu.items, items, menu.n * sizeof *items);
+    menu.win = w;
+    menu.hot = -1;
+    menu.w = 120;
+    menu.h = 8;
+    for (int i = 0; i < menu.n; i++) {
+        menu.h += item_h(i);
+        if (items[i].label) menu.w = MAX(menu.w, text_cols(items[i].label) * 8 + 32);
     }
+    menu.x = CLAMP(mx, 0, MAX(0, back.w - menu.w - 4));
+    menu.y = CLAMP(my, BAR_H, MAX(BAR_H, back.h - menu.h - 4));
+    damage_menu();
 }
-static int icon_at(int px, int py) {
-    for (int i = 0; i < napps; i++) {
-        int x, y;
-        icon_pos(i, &x, &y);
-        if (px >= x && px < x + ICON_W && py >= y && py < y + ICON_H) return i;
-    }
+static int menu_at(int x, int y) {
+    int iy = menu.y + 4;
+    if (x < menu.x || x >= menu.x + menu.w) return -1;
+    for (int i = 0; i < menu.n; iy += item_h(i++))
+        if (y >= iy && y < iy + item_h(i)) return menu.items[i].label && !menu.items[i].off ? i : -1;
     return -1;
 }
-static void draw_icons(void) {
-    for (int i = 0; i < napps; i++) {
-        int x, y;
-        icon_pos(i, &x, &y);
-        if (y + ICON_H < back.y0 || y > back.y1 || x > back.x1) continue;
-        bool hot = i == hot_icon;
-        int tx = x + (ICON_W - 46) / 2, gw = text_cols(apps[i].icon) * F_HEAD.w;
-        fill_round(&back, tx, y + 4, 46, 42, 9, hot ? C_ORANGE : C_EDGE);
-        if (!hot) fill_round(&back, tx + 1, y + 5, 44, 40, 8, C_PANEL);
-        text(&back, &F_HEAD, tx + (46 - gw) / 2, y + 12, apps[i].icon, hot ? C_BG : C_ORANGE);
-        text(&back, &F_TEXT, x + (ICON_W - text_cols(apps[i].title) * 8) / 2, y + 47, apps[i].title,
-             hot ? C_WHITE : 0xb9b8b4);
+static void draw_menu(void) {
+    if (!menu.n) return;
+    shade(&back, menu.x + 3, menu.y + 3, menu.w + 2, menu.h + 2, 90);
+    fill(&back, menu.x, menu.y, menu.w, menu.h, C_PANEL);
+    frame(&back, menu.x, menu.y, menu.w, menu.h, C_EDGE);
+    for (int i = 0, y = menu.y + 4; i < menu.n; y += item_h(i++)) {
+        if (!menu.items[i].label) { hline(&back, menu.x + 8, y + 4, menu.w - 16, C_RAISED); continue; }
+        if (i == menu.hot) fill(&back, menu.x + 1, y, menu.w - 2, MENU_ROW, C_ACCENT);
+        text(&back, &F_TEXT, menu.x + 16, y + 4, menu.items[i].label, menu.items[i].off ? C_EDGE : i == menu.hot ? C_BG : C_TEXT);
     }
 }
 
+// ---- the top bar ------------------------------------------------------------------
 // Window buttons in the top bar, in creation order so they never jump around.
 #define TAB_X 116
-static int tab_width(void) { return nwins ? MIN(150, (back.w - TAB_X - 150) / nwins) : 0; }
+static int tab_width(void) { return nwins ? MIN(150, (back.w - TAB_X - 190) / nwins) : 0; }
 static Win *tab_win(int slot) {
     int prev = 0;
     Win *best = NULL;
@@ -233,13 +251,14 @@ static void draw_bar(void) {
         strlcpy(name, w->app, MAX(1, MIN((int)sizeof name, (tw - 14) / 8 + 1)));
         int x = TAB_X + i * tw;
         if (i == hot_bar) fill(&back, x, 0, tw, BAR_H - 1, C_PANEL);
-        if (w == top) fill(&back, x + 8, BAR_H - 3, tw - 16, 2, C_ORANGE);
+        if (w == top) fill(&back, x + 8, BAR_H - 3, tw - 16, 2, C_ACCENT);
         text(&back, &F_TEXT, x + 8, 5, name, w == top ? C_WHITE : w->minimized ? C_EDGE : C_DIM);
     }
     struct tm t;
     to_tm(now_epoch(), &t);
-    char clock[32];
-    snprintf(clock, sizeof clock, "%s %d  %02d:%02d", month_names[t.mon - 1], t.day, t.hour, t.min);
+    char clock[40], time[16];
+    format_clock(time, sizeof time, now_epoch(), settings.seconds);
+    snprintf(clock, sizeof clock, "%s %d  %s", month_names[t.mon - 1], t.day, time);
     text(&back, &F_TEXT, back.w - 12 - text_cols(clock) * 8, 5, clock, C_TEXT);
 }
 
@@ -262,7 +281,7 @@ static void draw_win(Win *w, bool focused) {
     int r = w->maximized ? 0 : RADIUS;
     fill_tab(&back, fx, fy, w->w, TITLE_H, r, bar);
     int tag = strlen(w->app) * 8 + 12, ty = fy + 5;
-    fill(&back, fx + 10, ty, tag, 18, focused ? C_ORANGE : C_EDGE);
+    fill(&back, fx + 10, ty, tag, 18, focused ? C_ACCENT : C_EDGE);
     text(&back, &F_BOLD, fx + 16, ty, w->app, focused ? C_BG : C_TEXT);
     int room = (w->w - tag - 110) / 8;
     if (room > 3) {
@@ -280,7 +299,7 @@ static void draw_win(Win *w, bool focused) {
     blit(&back, w->x, w->y, &w->s);
     if (!w->maximized) {
         frame(&back, w->x, w->y - 1, w->w, w->h + 1, C_RAISED);
-        grip(&back, w->x + w->w - 2, w->y + w->h - 2, C_EDGE);
+        if (!w->fixed) grip(&back, w->x + w->w - 2, w->y + w->h - 2, C_EDGE);
     }
 }
 
@@ -298,15 +317,17 @@ static void layers(int x0, int y0, int x1, int y1, int k) {
     clip_set(&back, x0, y0, x1 - x0, y1 - y0);
     if (k < 0) {
         blit(&back, 0, 0, &wallpaper);
-        draw_icons();
+        desktop_draw();
     }
     for (int i = MAX(0, k); i < nwins; i++)
         if (!wins[i]->minimized) draw_win(wins[i], wins[i] == top);
     draw_bar();
+    desktop_draw_held();
+    draw_menu();
     if (toast_until) {
         int tw = toast_w(), tx = back.w - tw - 16, ty = back.h - 56;
         fill(&back, tx, ty, tw, 40, C_RAISED);
-        fill(&back, tx, ty, 3, 40, C_ORANGE);
+        fill(&back, tx, ty, 3, 40, C_ACCENT);
         text(&back, &F_TEXT, tx + 18, ty + 11, toast_msg, C_TEXT);
     }
     if (!host_present) draw_cursor(); // a browser shows its own
@@ -363,8 +384,7 @@ static void on_press(void) {
     }
     Win *w = win_at(mx, my);
     if (!w) {
-        int i = icon_at(mx, my);
-        if (i >= 0) apps[i].open();
+        on_desktop = desktop_press(mx, my);
         return;
     }
     if (w != top_win()) win_focus(w);
@@ -397,7 +417,7 @@ static void on_press(void) {
             drag_dx = mx - w->x;
             drag_dy = my - w->y;
         }
-    } else if (!w->maximized && mx >= w->x + w->w - 14 && my >= w->y + w->h - 14) {
+    } else if (!w->maximized && !w->fixed && mx >= w->x + w->w - 14 && my >= w->y + w->h - 14) {
         drag = D_SIZE;
         drag_dx = w->x + w->w - mx;
         drag_dy = w->y + w->h - my;
@@ -405,6 +425,18 @@ static void on_press(void) {
         drag = D_WIDGET;
         w->down = w->clicked = w->dirty = true;
     }
+}
+static void on_context(void) {
+    Win *w = win_at(mx, my);
+    if (my < BAR_H) return;
+    if (!w) { desktop_menu(mx, my); return; }
+    if (w != top_win()) win_focus(w);
+    if (my < w->y || !w->context) return;
+    // Seen by the window as a click first, so that what is under the mouse gets selected.
+    w->mx = mx - w->x;
+    w->my = my - w->y;
+    w->clicked = w->dirty = true;
+    want_context = w;
 }
 // Would the window look different with the mouse at x, y?
 static bool hover_changes(Win *w, int x, int y) {
@@ -426,13 +458,25 @@ static void on_mouse(struct event *e) {
         damage(mx, my, 12, 18);
     }
     Win *over = win_at(mx, my), *under = win_at(ox, oy);
-    int icon = over || my < BAR_H ? -1 : icon_at(mx, my), tab = bar_at(mx, my);
-    if (icon != hot_icon) {
-        int x, y, old = hot_icon;
-        hot_icon = icon;
-        for (int k = 0; k < 2; k++, old = icon)
-            if (old >= 0) icon_pos(old, &x, &y), damage(x, y, ICON_W, ICON_H);
+    int tab = bar_at(mx, my);
+    if (menu.n) { // takes everything until it is closed
+        int hot = menu_at(mx, my);
+        if (hot != menu.hot) menu.hot = hot, damage_menu();
+        if (!(buttons & ~was & 3)) return;
+        bool inside = mx >= menu.x && mx < menu.x + menu.w && my >= menu.y && my < menu.y + menu.h;
+        if (inside && hot < 0) return;
+        void (*run)(Win *) = hot >= 0 ? menu.items[hot].run : NULL;
+        Win *w = menu.win;
+        menu_close();
+        if (run) {
+            run(w);
+            if (w) w->dirty = true;
+        }
+        if (run || !(buttons & 2)) return;
+        was &= ~2; // a right click elsewhere opens the next one
     }
+    if (on_desktop || (!over && my >= BAR_H)) desktop_hover(mx, my);
+    else desktop_hover(-1, -1);
     if (tab != hot_bar) {
         hot_bar = tab;
         damage_bar();
@@ -450,7 +494,9 @@ static void on_mouse(struct event *e) {
     } else if (drag == D_SIZE)
         win_resize(drag_win, mx + drag_dx - drag_win->x, my + drag_dy - drag_win->y);
     if ((buttons & 1) && !(was & 1)) on_press();
+    if ((buttons & 2) && !(was & 2) && drag == D_NONE && !on_desktop) on_context();
     if (!(buttons & 1) && (was & 1)) {
+        if (on_desktop) on_desktop = false, desktop_release();
         if (drag_win) drag_win->down = false, drag_win->active = 0, drag_win->dirty = true;
         drag = D_NONE;
         drag_win = NULL;
@@ -474,7 +520,8 @@ static void handle(struct event *e) {
     else {
         int k = key_translate(e->key, e->down);
         Win *w = top_win();
-        if (k && w && w->key) {
+        if (k && menu.n) menu_close();
+        else if (k && w && w->key) {
             w->key(w, k);
             w->dirty = true;
         }
@@ -502,7 +549,7 @@ static void embed_sync(void) {
             if (wins[i]->embed == known[k].id) w = wins[i];
         char msg[64];
         if (!w) snprintf(msg, sizeof msg, "%s close", known[k].id);
-        else if (w != top) snprintf(msg, sizeof msg, "%s hide", w->embed);
+        else if (w != top || menu.n) snprintf(msg, sizeof msg, "%s hide", w->embed);
         else { // in real pixels
             int x = w->x * gfx_scale >> 2, y = (w->y + w->embed_y) * gfx_scale >> 2;
             snprintf(msg, sizeof msg, "%s %d %d %d %d", w->embed, x, y, ((w->x + w->w) * gfx_scale >> 2) - x,
@@ -553,7 +600,9 @@ static void display_apply(void) {
     mx = MIN(mx, back.w - 1);
     my = MIN(my, back.h - 1);
     ndmg = 0;
+    menu.n = 0;
     damage_all();
+    desktop_refresh(true);
 }
 
 void wm_task(void *arg) {
@@ -563,7 +612,8 @@ void wm_task(void *arg) {
     mx = back.w / 2;
     my = back.h / 2;
     damage_all();
-    u32 last_minute = 0, last_frame = 0;
+    desktop_refresh(true);
+    u32 last_minute = 0, last_frame = 0, seen = fs_changes;
     for (;;) {
         struct event e;
         bool pressed = false;
@@ -579,8 +629,23 @@ void wm_task(void *arg) {
         if (mode.w) display_apply();
         for (int i = nwins - 1; i >= 0; i--)
             if (wins[i]->closing) win_destroy(i);
-        if (now_epoch() / 60 != last_minute) {
-            last_minute = now_epoch() / 60;
+        if (desktop_restart) desktop_restart = false, desktop_start();
+        if (seen != fs_changes) {
+            seen = fs_changes;
+            settings_load();
+            desktop_refresh(false);
+            for (int i = 0; i < nwins; i++) wins[i]->dirty |= wins[i]->watches;
+        }
+        if (restyle) {
+            restyle = false;
+            draw_wallpaper(&wallpaper);
+            for (int i = 0; i < nwins; i++) wins[i]->fresh = wins[i]->dirty = true;
+            damage_all();
+        }
+        desktop_tick();
+        u32 now = now_epoch() / (settings.seconds ? 1 : 60);
+        if (now != last_minute) {
+            last_minute = now;
             damage_bar();
         }
         if (toast_until && (int)(ticks_ms - toast_until) > 0) {
@@ -602,6 +667,7 @@ void wm_task(void *arg) {
             w->cpu_us += tsc_us(rdtsc() - t);
             w->clicked = false;
             w->wheel = 0;
+            if (want_context == w) want_context = NULL, w->context(w);
             damage(w->x, w->y + w->dy, w->w, w->dh);
         }
         if (ndmg) {

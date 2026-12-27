@@ -16,11 +16,58 @@ bool ui_hover(Win *w, int x, int y, int bw, int bh) {
     }
     return w->mx >= x && w->mx < x + bw && w->my >= y && w->my < y + bh;
 }
+// ---- one line of text --------------------------------------------------------------
+static char *clipboard;
+void clipboard_set(const char *s, int n) {
+    kfree(clipboard);
+    clipboard = kmalloc(n + 1);
+    memcpy(clipboard, s, n);
+    clipboard[n] = 0;
+}
+const char *clipboard_get(void) { return clipboard ? clipboard : ""; }
+void field_set(struct field *f, const char *s) {
+    strlcpy(f->s, s, sizeof f->s);
+    f->pos = strlen(f->s);
+    f->all = f->pos > 0;
+}
+void field_key(struct field *f, int k) {
+    int len = strlen(f->s);
+    char one[2] = {k};
+    const char *add = NULL;
+    if (k == (K_CTRL | 'a')) { f->all = len > 0; f->pos = len; return; }
+    if (k == (K_CTRL | 'c') || k == (K_CTRL | 'x')) { if (len) clipboard_set(f->s, len); if (k == (K_CTRL | 'c')) return; }
+    if (k == (K_CTRL | 'v')) add = clipboard_get();
+    else if (k >= ' ' && k < 127) add = one;
+    if ((f->all && (add || k == '\b' || k == K_DEL)) || k == (K_CTRL | 'x') || k == (K_CTRL | 'u')) f->s[0] = f->pos = len = 0;
+    else if (k == '\b' && f->pos) memmove(f->s + f->pos - 1, f->s + f->pos, len - f->pos + 1), f->pos--;
+    else if (k == K_DEL && f->pos < len) memmove(f->s + f->pos, f->s + f->pos + 1, len - f->pos);
+    f->all = false;
+    if (k == K_LEFT) f->pos = MAX(0, f->pos - 1);
+    if (k == K_RIGHT) f->pos = MIN(len, f->pos + 1);
+    if (k == K_HOME) f->pos = 0;
+    if (k == K_END) f->pos = len;
+    for (; add && *add && len < (int)sizeof f->s - 1; add++) {
+        if (*add < ' ' || *add > 126) continue;
+        memmove(f->s + f->pos + 1, f->s + f->pos, len++ - f->pos + 1);
+        f->s[f->pos++] = *add;
+    }
+}
+void ui_field(Win *w, int x, int y, int bw, struct field *f, bool focus) {
+    int room = (bw - 20) / 8, from = MAX(0, f->pos - room + 1), len = strlen(f->s);
+    fill_round(&w->s, x, y, bw, 28, 5, focus ? C_ACCENT : C_EDGE);
+    fill_round(&w->s, x + 1, y + 1, bw - 2, 26, 4, C_PANEL);
+    if (ui_hover(w, x, y, bw, 28) && w->clicked) f->pos = CLAMP((w->mx - x - 6) / 8 + from, 0, len), f->all = false, w->dirty = true;
+    if (f->all && focus) fill(&w->s, x + 10, y + 5, MIN(len, room) * 8, 18, C_ACCENT_DIM);
+    char b[256];
+    strlcpy(b, f->s + from, CLAMP(room + 1, 1, (int)sizeof b));
+    text(&w->s, &F_TEXT, x + 10, y + 5, b, C_TEXT);
+    if (focus && !f->all) fill(&w->s, x + 10 + (f->pos - from) * 8, y + 5, 2, 18, C_ACCENT);
+}
 int ui_button_w(const char *label) { return text_cols(label) * 8 + 24; }
 bool ui_button(Win *w, int x, int y, const char *label, bool primary) {
     int bw = ui_button_w(label);
     bool hot = ui_hover(w, x, y, bw, 28) && !w->active, held = hot && w->down;
-    u32 bg = primary ? (hot ? 0xf59450 : C_ORANGE) : hot ? C_EDGE : C_RAISED;
+    u32 bg = primary ? (hot ? accent_hot : C_ACCENT) : hot ? C_EDGE : C_RAISED;
     fill_round(&w->s, x, y + held, bw, 28, 5, bg);
     text(&w->s, primary ? &F_BOLD : &F_TEXT, x + 12, y + 5 + held, label, primary ? C_BG : C_TEXT);
     return hot && w->clicked;
@@ -28,7 +75,7 @@ bool ui_button(Win *w, int x, int y, const char *label, bool primary) {
 bool ui_row(Win *w, int x, int y, int bw, int bh, bool selected) {
     bool hot = ui_hover(w, x, y, bw, bh);
     if (selected || hot) fill(&w->s, x, y, bw, bh, selected ? C_RAISED : 0x242528);
-    if (selected) fill(&w->s, x, y, 3, bh, C_ORANGE);
+    if (selected) fill(&w->s, x, y, 3, bh, C_ACCENT);
     return hot && w->clicked;
 }
 void ui_bar(Win *w, int x, int y, int bw, int bh, int pct, u32 c) {
@@ -40,8 +87,8 @@ int ui_slider(Win *w, int id, int x, int y, int bw, int v, int lo, int hi) {
     if (w->active == id) v = lo + (CLAMP(w->mx - x, 0, bw) * (hi - lo) + bw / 2) / bw;
     int k = x + (v - lo) * bw / (hi - lo);
     fill(&w->s, x, y + 7, bw, 3, C_EDGE);
-    fill(&w->s, x, y + 7, k - x, 3, C_ORANGE);
-    fill_round(&w->s, k - 7, y + 1, 15, 15, 7, w->active == id ? C_WHITE : C_ORANGE);
+    fill(&w->s, x, y + 7, k - x, 3, C_ACCENT);
+    fill_round(&w->s, k - 7, y + 1, 15, 15, 7, w->active == id ? C_WHITE : C_ACCENT);
     return v;
 }
 int ui_scroll(Win *w, int id, int x, int y, int bw, int bh, int pos, int content) {
@@ -58,7 +105,7 @@ int ui_scroll(Win *w, int id, int x, int y, int bw, int bh, int pos, int content
     pos = CLAMP(pos, 0, max);
     ty = y + pos * run / max;
     bool hot = w->active == id || ui_hover(w, x - 3, y, bw + 6, bh);
-    fill_round(&w->s, x, ty, bw, thumb, bw / 2, hot ? C_ORANGE : C_EDGE);
+    fill_round(&w->s, x, ty, bw, thumb, bw / 2, hot ? C_ACCENT : C_EDGE);
     return pos;
 }
 
@@ -88,8 +135,8 @@ static void put_word(struct ink *k) {
         u32 c = st == S_BOLD ? C_WHITE : st == S_CODE ? C_YELLOW : st == S_EM ? C_DIM : C_TEXT;
         if (st == S_LINK) {
             bool hot = k->url == hot_url;
-            c = hot ? C_WHITE : C_ORANGE;
-            fill(&k->w->s, k->x, k->y + 17, 8, 1, hot ? C_ORANGE : C_RUST);
+            c = hot ? C_WHITE : C_ACCENT;
+            fill(&k->w->s, k->x, k->y + 17, 8, 1, hot ? C_ACCENT : C_ACCENT_DIM);
             if (ui_hover(k->w, k->x, k->y, 8, LINE) && k->w->my >= k->w->s.y0 && k->w->my < k->w->s.y1) {
                 next_hot = k->url;
                 if (k->w->clicked) {
@@ -179,7 +226,7 @@ static void code_line(Surf *s, const char *p, int x, int y, int cols) {
             c = C_GREEN;
         } else if (is_word(*p)) {
             while (is_word(*e)) e++;
-            c = *p >= '0' && *p <= '9' ? C_BLUE : is_keyword(p, e - p) ? C_ORANGE : *e == '(' ? C_YELLOW : C_TEXT;
+            c = *p >= '0' && *p <= '9' ? C_BLUE : is_keyword(p, e - p) ? C_ACCENT : *e == '(' ? C_YELLOW : C_TEXT;
         }
         while (p < e) {
             int g = utf8_glyph(&p);
@@ -292,7 +339,7 @@ int ui_markdown(Win *w, struct md_index *m, const char *src, int x, int y, int w
                 while (p[len] && p[len] != ' ' && p[len] != '\n') len++;
                 if (cx && cx + len > cols) cx = 0, k.y += f->h + 2;
                 for (const char *e = p + len; p < e; cx++)
-                    draw_glyph(&w->s, f, x + cx * f->w, k.y, utf8_glyph(&p), big ? C_WHITE : C_ORANGE);
+                    draw_glyph(&w->s, f, x + cx * f->w, k.y, utf8_glyph(&p), big ? C_WHITE : C_ACCENT);
                 while (*p == ' ') p++, cx++;
             }
             k.y += f->h + 6;
@@ -310,15 +357,15 @@ int ui_markdown(Win *w, struct md_index *m, const char *src, int x, int y, int w
             if (*p == '|') p++;
             while (*p == ' ') p++;
             int top = k.y;
-            text(&w->s, &F_BOLD, x + 24, k.y, when, C_ORANGE);
+            text(&w->s, &F_BOLD, x + 24, k.y, when, C_ACCENT);
             k.y += LINE;
             k.x0 = k.x = x + 24;
             p = paragraph(&k, p, S_PLAIN);
             k.y += 12;
             fill(&w->s, x + 6, top + 9, 2, k.y - top, C_EDGE);
-            fill_round(&w->s, x + 1, top + 3, 12, 12, 6, C_ORANGE);
+            fill_round(&w->s, x + 1, top + 3, 12, 12, 6, C_ACCENT);
         } else if (starts(p, "- ")) {
-            fill_round(&w->s, x + 4, k.y + 8, 5, 5, 2, C_ORANGE);
+            fill_round(&w->s, x + 4, k.y + 8, 5, 5, 2, C_ACCENT);
             k.x0 = k.x = x + 20;
             p = paragraph(&k, p + 2, S_PLAIN);
         } else

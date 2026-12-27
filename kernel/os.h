@@ -15,6 +15,7 @@ typedef uint64_t u64;
 #define OS_VERSION "1.0"
 #define HOME "/home/sub1inear"
 #define LEN(a) ((int)(sizeof(a) / sizeof(*(a))))
+#define ABS(a) ((a) < 0 ? -(a) : (a))
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 #define CLAMP(v, lo, hi) MAX(lo, MIN(v, hi))
@@ -107,7 +108,7 @@ extern char host_cmd[128]; // set by event_pop for EV_HOST
 extern bool host_present; // the web page has spoken to us
 extern bool key_held[256];
 
-enum { K_UP = 256, K_DOWN, K_LEFT, K_RIGHT, K_HOME, K_END, K_PGUP, K_PGDN, K_DEL, K_CTRL = 0x1000 };
+enum { K_UP = 256, K_DOWN, K_LEFT, K_RIGHT, K_HOME, K_END, K_PGUP, K_PGDN, K_DEL, K_F1, K_F2, K_CTRL = 0x1000 };
 // Feed every key event in order. Returns ASCII, K_*, or 0; ctrl-c is K_CTRL|'c'.
 int key_translate(int scancode, bool down);
 
@@ -172,6 +173,8 @@ bool fs_write(struct node *n, const void *data, u32 len, bool append);
 bool fs_write_at(struct node *n, u32 off, const void *data, u32 len);
 bool fs_load(struct node *n); // makes n->data valid
 void fs_remove(struct node *n);
+void fs_restore(const char *path); // as it is in the system image
+extern u32 fs_changes; // goes up with every change, for those who show files
 struct node *fs_ref(struct node *n);
 void fs_unref(struct node *n);
 bool fs_move(struct node *n, struct node *dir, const char *name);
@@ -184,6 +187,7 @@ void disk_changed(void), disk_forget(struct node *n);
 bool disk_load(struct node *n), disk_room(u32 bytes);
 bool disk_sync(void); // false if not everything is saved
 void disk_erase(void);
+bool disk_usage(u32 *used, u32 *total); // in bytes; false without a disk
 
 // ---------------------------------------------------------------- core/file.c
 enum { F_NODE, F_PIPE, F_TTY };
@@ -248,8 +252,9 @@ extern int gfx_scale; // real pixels per four logical ones
 #define C_DIM 0x8d9298
 #define C_TEXT 0xe4e2de
 #define C_WHITE 0xf5f5f5
-#define C_ORANGE 0xe87932
-#define C_RUST 0x9e451c
+extern u32 accent, accent_dim, accent_hot; // chosen in the settings
+#define C_ACCENT accent
+#define C_ACCENT_DIM accent_dim
 #define C_GREEN 0x3db74e
 #define C_YELLOW 0xe8c04a
 #define C_BLUE 0x4c8fdb
@@ -299,6 +304,9 @@ struct win {
     void (*key)(Win *, int key);
     void (*resized)(Win *);
     void (*closed)(Win *);
+    void (*context)(Win *); // right click
+    bool watches; // redraw when files change
+    bool fixed;   // cannot be resized
     void *data;
     bool dirty, closing, minimized, maximized;
     int rx, ry, rw, rh; // geometry to restore after maximize
@@ -324,10 +332,36 @@ extern int nwins;
 void display_set(int w, int h, int scale); // takes effect in the wm task
 Win *win_new(const char *app, const char *title, int w, int h, void (*draw)(Win *));
 void win_focus(Win *w);
+void win_place(Win *w, int x, int y);
 void damage_title(Win *w); // after changing w->title
 void wm_task(void *arg);
 void toast(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void open_url(const char *url);
+void damage(int x, int y, int w, int h);
+struct menu_item { const char *label; void (*run)(Win *w); bool off; }; // no label: a line
+void menu_open(const struct menu_item *items, int n, Win *w); // at the mouse; w is passed on
+extern bool desktop_restart; // open the first windows again
+
+// ---------------------------------------------------------------- gui/settings.c
+extern struct settings { bool clock12, seconds, tz_manual; int accent, tz; char wallpaper[96]; } settings;
+extern const struct accent { const char *name; u32 main, dim, hot; } accents[];
+extern const int naccents;
+void settings_load(void), settings_save(void); // save also applies
+void settings_page_tz(int minutes);
+void format_clock(char *b, int cap, u32 epoch, bool seconds);
+
+// ---------------------------------------------------------------- gui/desktop.c
+void desktop_refresh(bool always); // or only if the folder changed
+void desktop_draw(void), desktop_draw_held(void), desktop_tick(void);
+void desktop_hover(int x, int y), desktop_release(void), desktop_menu(int x, int y);
+bool desktop_press(int x, int y);
+void desktop_restyle(void); // colours or wallpaper changed
+void desktop_start(void), desktop_reset(void);
+
+// ---------------------------------------------------------------- gui/dialog.c
+// done gets the context back, which is copied, and what was typed.
+void ask_text(const char *title, const char *label, const char *value, const char *context, void (*done)(const char *, const char *));
+void ask_confirm(const char *title, const char *label, const char *button, const char *context, void (*done)(const char *, const char *));
 
 // ---------------------------------------------------------------- gui/ui.c
 bool ui_hover(Win *w, int x, int y, int bw, int bh);
@@ -336,6 +370,11 @@ int ui_button_w(const char *label);
 bool ui_row(Win *w, int x, int y, int bw, int bh, bool selected);
 int ui_slider(Win *w, int id, int x, int y, int bw, int v, int lo, int hi);
 int ui_scroll(Win *w, int id, int x, int y, int bw, int bh, int pos, int content); // clamps
+struct field { char s[256]; int pos; bool all; }; // one line of text; all: selected
+void field_set(struct field *f, const char *s), field_key(struct field *f, int key);
+void ui_field(Win *w, int x, int y, int bw, struct field *f, bool focus); // height 28
+void clipboard_set(const char *s, int n);
+const char *clipboard_get(void);
 void ui_bar(Win *w, int x, int y, int bw, int bh, int pct, u32 c);
 // Remembers where lines of a document fall, so only the visible part is laid
 // out. Zero it when the text changes.
@@ -364,7 +403,6 @@ int term_read(struct term *t, char *b, int n); // for programs
 struct term *term_ref(struct term *t);
 void term_unref(struct term *t);
 void term_clear(struct term *t);
-extern const u32 term_pal[16];
 
 // ---------------------------------------------------------------- apps/control.c
 void control_init(void);
@@ -372,13 +410,17 @@ int control(struct node *cwd, int argc, char **argv, char *reply, int cap);
 void control_host(const char *line); // a command from the web page
 
 // ---------------------------------------------------------------- apps
-struct app { const char *name, *title, *icon, *about; void (*open)(void); };
+struct app { const char *name, *about; void (*open)(void); };
 extern const struct app apps[];
 extern const int napps;
 bool app_open(const char *name);
 void open_reader(const char *dir, const char *title, const char *slug);
 void open_file(struct node *n);
 void open_editor(struct node *n);
+void open_files(const char *path), open_settings(void);
+void file_glyph(struct node *n, char *b, int cap), file_label(struct node *n, char *b, int cap);
+void file_move_into(struct node *n, struct node *dir), file_trash(struct node *n);
+void file_ask_rename(const char *path), file_ask_new(const char *dir, bool folder);
 void open_browser(void), browser_go(const char *address);
 void browser_reply(const char *what, int len); // from the web page
 void open_rift(void), open_ardudemon(void), open_dungeon(void), open_search(void), open_monitor(void);

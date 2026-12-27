@@ -315,6 +315,7 @@ const scenarios = {
       await m.until(cmd, () => m.sent.length > k, 8000);
       return m.sent[k].replace(/^file ?/, "");
     };
+    ok(await ask("echo hi") === "hi", "the shell is ready");
     await m.type("sleep 100\n");
     await ctrl(Z);
     has(await ask("jobs"), "stopped  sleep 100");
@@ -332,7 +333,7 @@ const scenarios = {
     ok(await ask("cat /tmp/typed") === "hello", "Ctrl-D ends the input");
     await ctrl(R);
     await m.type("typed\n"); // finds the last line with it and runs it
-    await m.until("history search", () => m.sent.at(-1) === "file hello" && m.sent.length >= 6, 8000);
+    await m.until("history search", () => m.sent.at(-1) === "file hello" && m.sent.length >= 7, 8000);
     await m.type("less about.md\n");
     m.shot("less");
     await m.type("Gq");
@@ -395,6 +396,65 @@ const scenarios = {
     m.host("open file://etc");
     await sleep(100);
     m.shot("toast");
+  },
+  async desktop() { // icons are files; menus, dialogs, the file manager and settings
+    const m = await machine("desktop");
+    await m.ready();
+    const ask = async cmd => {
+      const k = m.sent.length;
+      m.host(cmd + " > /tmp/p 2>&1; host /tmp/p");
+      await m.until(cmd, () => m.sent.length > k);
+      return m.sent[k].replace(/^file ?/, "");
+    };
+    const right = async (x, y) => { m.mouse(x, y); await sleep(60); m.mouse(x, y, 2); await sleep(60); m.mouse(x, y); await sleep(150); };
+    const drag = async (x, y, tx, ty) => {
+      m.mouse(x, y); await sleep(40);
+      for (let i = 0; i <= 8; i++) { m.mouse(x + (tx - x) * i / 8 | 0, y + (ty - y) * i / 8 | 0, 1); await sleep(25); }
+      m.mouse(tx, ty); await sleep(300);
+    };
+    const [icon, row] = [(c, r) => [54 + c * 88, 64 + r * 67], (y, i) => y + 17 + i * 26];
+    await drag(...icon(0, 3), ...icon(3, 1)); // Blog to an empty place
+    has(await ask("cat Desktop/.layout"), "Blog.app|3|1");
+    ok(await ask("ps | grep -c blog") === "0", "dragging does not open");
+    m.host("mkdir Desktop/stuff; echo hello > Desktop/note.txt");
+    await sleep(500);
+    m.shot("files");
+    const at = async name => { const [, c, r] = (await ask(`grep '^${name}[|]' Desktop/.layout`)).split("|").map(Number); return icon(c, r); };
+    await drag(...icon(2, 1), ...icon(4, 0)); // whatever sits there: nothing, so nothing happens
+    await drag(...icon(0, 0), ...icon(4, 1)); // saves all places
+    await drag(...await at("note.txt"), ...await at("stuff"));
+    ok(await ask("cat Desktop/stuff/note.txt") === "hello", "dropped into the folder");
+    await right(500, 250); // the menu of the desktop
+    m.shot("menu");
+    await m.click(520, row(250, 1)); // New folder
+    await sleep(200);
+    m.shot("dialog");
+    await m.type("made here\n");
+    has(await ask("ls Desktop"), "made here/");
+    await right(...await (async () => { await drag(...icon(4, 1), ...icon(5, 1)); return at("made here"); })());
+    m.shot("icon-menu");
+    const [ix, iy] = await at("made here");
+    await m.click(ix + 20, row(iy, 3) + 9 - 26); // Rename, after the line
+    await sleep(200);
+    await m.type("renamed\n");
+    has(await ask("ls Desktop"), "renamed/");
+    m.host("open Desktop");
+    await sleep(500);
+    m.shot("manager");
+    await m.type("s\n\b"); // select stuff, enter it, and go up again
+    m.host("settings");
+    await sleep(400);
+    m.shot("settings");
+    m.host("printf 'clock 12\\nseconds on\\naccent Blue\\nwallpaper growth\\n' > .settings"); // as good as the app
+    await m.until("the new color", () => m.pixels().includes(Buffer.from([0xdb, 0x8f, 0x4c, 0])), 5000);
+    await sleep(300);
+    m.shot("restyled");
+    m.host("echo mine > Desktop/keep.txt; rm Desktop/Rift.app; reset --desktop");
+    await sleep(1500);
+    m.shot("reset");
+    const after = await ask("{ cat keep.txt; ls Desktop | grep -c app; ls .settings 2>&1 | grep -c No; }");
+    ok(after === "mine\n13\n1", "reset keeps files and brings icons back: " + after);
+    ok(!m.log.includes("panic"), "no panic");
   },
   async phone() {
     const m = await machine("phone", 480, 1040);

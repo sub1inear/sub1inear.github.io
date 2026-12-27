@@ -88,9 +88,9 @@ static void dungeon_draw(Win *w) {
                 continue;
             }
             // A wall tile looks at its eight neighbours to decide how to draw itself.
-            if (!WALL(x, y + 1)) fill(s, px, py, scale, scale, C_ORANGE);
+            if (!WALL(x, y + 1)) fill(s, px, py, scale, scale, C_ACCENT);
             else if (!WALL(x - 1, y) || !WALL(x + 1, y) || !WALL(x, y - 1) || !WALL(x - 1, y - 1) || !WALL(x + 1, y - 1) ||
-                     !WALL(x - 1, y + 1) || !WALL(x + 1, y + 1)) fill(s, px, py, scale, scale, C_RUST);
+                     !WALL(x - 1, y + 1) || !WALL(x + 1, y + 1)) fill(s, px, py, scale, scale, C_ACCENT_DIM);
         }
     if (d->step >= 2 * n - 1 && n > 1)
         for (int i = 0; i < 2; i++) { // entrance in room 0, exit in room 1

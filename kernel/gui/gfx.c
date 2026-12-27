@@ -283,18 +283,26 @@ void draw_image(Surf *s, struct image *im, int x, int y, int w, int h, int f) {
 
 // ---- wallpaper: O(log n), drawn to scale -------------------------------------------
 float curve_log(float t) { return t <= 0 ? 0 : log2f_(1 + t * 63) / 6; }
+static float curve_line(float t) { return t; }
+static float curve_square(float t) { return t * t; }
 void draw_wallpaper(Surf *s) {
     int w = s->w, h = s->h, step = MAX(w / 16, 48), top = h * 44 / 100, span = h / 2;
     fill(s, 0, 0, w, h, 0x141415);
     for (int x = step; x < w; x += step) vline(s, x, 0, h, 0x1a1a1c);
     for (int y = h - step; y > 0; y -= step) hline(s, 0, y, w, 0x1a1a1c);
+    if (!strcmp(settings.wallpaper, "plain")) fill(s, 0, 0, w, h, 0x141415);
+    if (!strcmp(settings.wallpaper, "plain") || !strcmp(settings.wallpaper, "grid")) return;
+    if (!strcmp(settings.wallpaper, "growth")) {
+        graph(s, 0, top - span / 2, w + 1, span * 3 / 2, curve_square, 2, C_RED, 150);
+        graph(s, 0, top - span / 2, w + 1, span * 3 / 2, curve_line, 2, C_BLUE, 150);
+    }
     // A warm wash below the curve that fades out with depth.
     int depth = PX(h * 42 / 100), base = PX(top + span);
     for (int x = 0; x < s->pw; x++) {
         int y = base - (int)(curve_log((float)(x + 1) / s->pw) * PX(span));
         u32 *p = s->px + y * s->pw + x;
-        for (int j = 0; j < depth && y + j < s->ph; j++, p += s->pw) *p = mix(*p, C_RUST, 42 - j * 42 / depth);
+        for (int j = 0; j < depth && y + j < s->ph; j++, p += s->pw) *p = mix(*p, C_ACCENT_DIM, 42 - j * 42 / depth);
     }
-    graph(s, 0, top, w + 1, span, curve_log, 9, C_RUST, 60);
-    graph(s, 0, top, w + 1, span, curve_log, 2, C_ORANGE, 255);
+    graph(s, 0, top, w + 1, span, curve_log, 9, C_ACCENT_DIM, 60);
+    graph(s, 0, top, w + 1, span, curve_log, 2, C_ACCENT, 255);
 }

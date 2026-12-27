@@ -128,7 +128,7 @@ static void draw(Win *w) {
     int tab = ui_button_w("New tab"), fx = 8 + ui_button_w("←") + 8, fw = w->w - fx - tab - 16, cols = (fw - 20) / 8;
     if (ui_button(w, w->w - tab - 8, 8, "New tab", false) && *b->url) open_url(b->url);
 
-    fill_round(s, fx, 8, fw, 28, 5, b->editing ? C_ORANGE : C_RAISED);
+    fill_round(s, fx, 8, fw, 28, 5, b->editing ? C_ACCENT : C_RAISED);
     fill_round(s, fx + 1, 9, fw - 2, 26, 4, C_BG);
     if (w->clicked && ui_hover(w, fx, 8, fw, 28)) {
         b->all = !b->editing;
@@ -140,7 +140,7 @@ static void draw(Win *w) {
     if (b->editing && b->all) fill(s, fx + 10, 12, (b->len - b->left) * 8, 20, C_EDGE);
     if (b->len) text(s, &F_TEXT, fx + 10, 13, b->field + b->left, C_TEXT);
     else text(s, &F_TEXT, fx + 10, 13, "Address or search", C_DIM);
-    if (b->editing && !(b->all && b->len)) fill(s, fx + 9 + (b->pos - b->left) * 8, 12, 2, 20, C_ORANGE);
+    if (b->editing && !(b->all && b->len)) fill(s, fx + 9 + (b->pos - b->left) * 8, 12, 2, 20, C_ACCENT);
     clip_reset(s);
 
     if (b->state == FRAME) {

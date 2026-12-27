@@ -115,12 +115,3 @@ void open_reader(const char *path, const char *app, const char *slug) {
     }
     load(r, n->kids[r->sel]);
 }
-void open_file(struct node *n) {
-    char p[256];
-    fs_path(n, p, sizeof p);
-    int len = strlen(p);
-    if (len > 3 && !strcmp(p + len - 3, ".md")) open_reader(p, "read", NULL);
-    else if (starts(p, "/usr/share/img/")) toast("Images open inside the documents that use them.");
-    else if (n->gen) toast("%s is generated; use cat.", p);
-    else open_editor(n);
-}

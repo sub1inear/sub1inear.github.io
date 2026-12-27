@@ -37,7 +37,9 @@ static void detach(struct node *n) {
     memmove(d->kids + i, d->kids + i + 1, (d->nkids - i - 1) * sizeof *d->kids);
     d->nkids--;
 }
+u32 fs_changes;
 static void changed(struct node *n) { // only /home is saved
+    fs_changes++;
     while (n->parent && n->parent != fs_root) n = n->parent;
     if (n->parent && !strcmp(n->name, "home")) disk_changed();
 }
@@ -216,19 +218,21 @@ static void from_image(struct node *n) {
 // Blob: u32 count, then per file: u32 mtime, u32 size, u32 pathlen, path
 // (NUL-padded to 4), data (padded to 4). Parents come before children. Size -1
 // means a directory; -2 another name for the file whose path follows.
-void fs_init(void) {
-    fs_root = kmalloc(sizeof *fs_root);
-    fs_root->dir = true;
+static u32 load_image(const char *under, u32 *bytes) { // only what is below this path
     const u8 *p = rootfs_blob;
-    u32 count = *(const u32 *)p, bytes = 0;
+    u32 count = *(const u32 *)p, skip = strlen(under);
     p += 4;
     for (u32 i = 0; i < count; i++) {
         const u32 *h = (const u32 *)p;
         const char *path = (const char *)(h + 3);
         bool dir = h[1] == 0xffffffff;
+        p = (const u8 *)path + h[2];
+        if (!starts(path, under) || (skip && path[skip] && path[skip] != '/')) {
+            p += h[1] == 0xfffffffe ? (strlen((const char *)p) + 4) & ~3u : dir ? 0 : (h[1] + 3) & ~3u;
+            continue;
+        }
         struct node *n = fs_create(NULL, path, dir);
         n->mtime = h[0];
-        p = (const u8 *)path + h[2];
         if (h[1] == 0xfffffffe) {
             struct node *same = fs_find(NULL, (const char *)p);
             n->data = same->data;
@@ -239,9 +243,34 @@ void fs_init(void) {
         if (dir) continue;
         n->data = (u8 *)p;
         n->size = h[1];
-        bytes += n->size;
+        *bytes += n->size;
         p += (n->size + 3) & ~3u;
     }
+    return count;
+}
+void fs_restore(const char *path) {
+    struct node *n = fs_find(NULL, path);
+    u32 bytes = 0;
+    if (n) {
+        while (n->nkids) fs_remove(n->kids[n->nkids - 1]);
+        for (struct hidden *h = n->hidden, *next; h; h = next) next = h->next, kfree(h);
+        n->hidden = NULL;
+    }
+    load_image(path, &bytes);
+    if (!(n = fs_find(NULL, path))) return;
+    from_image(n);
+    for (struct hidden **h = n->parent ? &n->parent->hidden : NULL; h && *h;) { // the folder itself had been removed
+        struct hidden *gone = *h;
+        if (strcmp(gone->name, n->name)) { h = &gone->next; continue; }
+        *h = gone->next;
+        kfree(gone);
+    }
+    changed(n);
+}
+void fs_init(void) {
+    fs_root = kmalloc(sizeof *fs_root);
+    fs_root->dir = true;
+    u32 bytes = 0, count = load_image("", &bytes);
     static const struct { const char *path; int (*gen)(char *, int); } proc[] = {
         {"/proc/cpuinfo", gen_cpuinfo}, {"/proc/kmsg", gen_kmsg},       {"/proc/meminfo", gen_meminfo},
         {"/proc/uptime", gen_uptime},   {"/proc/version", gen_version},

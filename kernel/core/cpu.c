@@ -133,6 +133,8 @@ int key_translate(int sc, bool down) {
     case 0xc9: return K_PGUP;
     case 0xd1: return K_PGDN;
     case 0xd3: return K_DEL;
+    case 0x3b: return K_F1;
+    case 0x3c: return K_F2;
     case 0x9c: return '\n';
     case 0xb5: return '/';
     }
@@ -164,7 +166,7 @@ static void panic(struct regs *r) {
         textf(&back, &F_TEXT, x, y, C_DIM, "eip %08x  err %08x  flags %08x  cr2 %08x", r->eip, r->err, r->eflags, r->cr2);
         textf(&back, &F_TEXT, x, y + 20, C_DIM, "eax %08x  ebx %08x  ecx %08x", r->eax, r->ebx, r->ecx);
         textf(&back, &F_TEXT, x, y + 40, C_DIM, "edx %08x  esi %08x  edi %08x", r->edx, r->esi, r->edi);
-        text(&back, &F_TEXT, x, y + 84, "Press any key to reboot.", C_ORANGE);
+        text(&back, &F_TEXT, x, y + 84, "Press any key to reboot.", C_ACCENT);
         flush(0, 0, back.w, back.h);
     }
     while (inb(0x64) & 1) inb(0x60);
@@ -346,7 +348,7 @@ void poweroff(void) {
     clip_reset(&back);
     fill(&back, 0, 0, back.w, back.h, 0);
     const char *msg = "It is now safe to close this tab.";
-    text(&back, &F_TEXT, (back.w - text_cols(msg) * F_TEXT.w) / 2, back.h / 2, msg, C_ORANGE);
+    text(&back, &F_TEXT, (back.w - text_cols(msg) * F_TEXT.w) / 2, back.h / 2, msg, C_ACCENT);
     flush(0, 0, back.w, back.h);
     host_send("poweroff", "");
     __asm__ volatile("cli");

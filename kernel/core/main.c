@@ -67,15 +67,8 @@ void kmain(void) {
     rnd_seed(now_epoch() * 2654435761u ^ rdtsc());
     control_init();
     show_log();
-    if (back.w > 800) {
-        app_open("about");
-        wins[0]->x = back.w - wins[0]->w - 28;
-        wins[0]->y = BAR_H + TITLE_H + 20;
-        struct term *t = term_open(70, 19, "neofetch");
-        t->win->x = 112;
-        t->win->y = MAX(BAR_H + TITLE_H + 60, back.h - t->win->h - 40);
-    } else
-        app_open("about");
+    settings_load();
+    desktop_start();
     task_spawn("wm", wm_task, NULL);
     host_send("ready", "");
     for (;;) task_block(); // init has nothing left to do
