@@ -108,7 +108,9 @@ char *strerror(int e) {
         {EISDIR, "Is a directory"}, {EINVAL, "Invalid argument"}, {EMFILE, "Too many open files"}, {ENOTTY, "Not a terminal"},
         {ENOSPC, "No space left"}, {ESPIPE, "Cannot seek"}, {EROFS, "Read-only file"}, {EPIPE, "Broken pipe"},
         {EDOM, "Argument out of domain"}, {ERANGE, "Result out of range"}, {ENAMETOOLONG, "Name too long"},
-        {ENOSYS, "Not implemented"}, {ENOTEMPTY, "Directory not empty"}};
+        {ENOSYS, "Not implemented"}, {ENOTEMPTY, "Directory not empty"},
+        {EADDRINUSE, "Port already in use"}, {ENETDOWN, "No network"}, {ECONNRESET, "Connection reset"}, {EISCONN, "Already connected"},
+        {ENOTCONN, "Not connected"}, {ETIMEDOUT, "Timed out"}, {ECONNREFUSED, "Connection refused"}, {ENOHOST, "No such host"}};
     for (size_t i = 0; i < sizeof all / sizeof *all; i++)
         if (all[i].e == e) return (char *)all[i].s;
     return "Unknown error";

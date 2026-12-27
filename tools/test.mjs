@@ -12,7 +12,20 @@ const shots = si >= 0 ? args.splice(si, 2)[1] : null;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const buffer = p => { const b = readFileSync(at(p)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.length); };
 
-async function machine(name, w = 1280, h = 720, disk) {
+// The internet, as far as the tests are concerned: a name server and a web site.
+globalThis.fetch = async (url, { body: q } = {}) => {
+  if (!String(url).endsWith("/dns-query")) throw new Error("the tests stay offline: " + url);
+  const known = Buffer.from(q).includes("example") || Buffer.from(q).includes("forbidden");
+  const a = known ? [0xc0, 12, 0, 1, 0, 1, 0, 0, 1, 0, 0, 4, 10, 1, 2, 3] : [];
+  return new Response(new Uint8Array([q[0], q[1], 0x81, known ? 0x80 : 0x83, 0, 1, 0, +known, 0, 0, 0, 0, ...q.slice(12), ...a]));
+};
+const website = async url => {
+  if (url.includes("forbidden")) throw new TypeError("Failed to fetch");
+  if (url.endsWith("/missing")) return new Response("no", { status: 404, statusText: "Not Found" });
+  return new Response(url.endsWith("/large") ? "x".repeat(300000) : `page ${url}\n`);
+};
+
+async function machine(name, w = 1280, h = 720, disk, ip = "192.168.86.100") {
   const { V86 } = await import(new URL("web/vendor/libv86.mjs", root));
   const image = buffer("build/sub1inear.img"), v = new DataView(image);
   v.setUint16(428, w, true);
@@ -21,8 +34,9 @@ async function machine(name, w = 1280, h = 720, disk) {
     wasm_path: at("web/vendor/v86.wasm"), bios: { buffer: buffer("web/vendor/seabios.bin") },
     vga_bios: { buffer: buffer("web/vendor/vgabios.bin") }, hda: { buffer: image }, ...(disk && { hdb: disk }),
     memory_size: 512 << 20, vga_memory_size: 64 << 20, disable_mouse: true, disable_speaker: true,
-    fastboot: true, autostart: true,
+    net_device: { relay_url: "fetch", dns_method: "doh", vm_ip: ip }, fastboot: true, autostart: true,
   });
+  vm.add_listener("emulator-loaded", () => vm.network_adapter.fetch = website);
   const m = { vm, log: "", sent: [], saves: 0, t0: Date.now() };
   let msg = null;
   vm.add_listener("serial0-output-byte", b => {
@@ -86,6 +100,7 @@ const has = (text, part) => ok(text.includes(part), `expected ${JSON.stringify(p
 async function script(name, command, ms = 40000) { // runs a test inside the OS; it says "ok" or what broke
   const m = await machine(name);
   await m.ready();
+  m.mouse(5, 5); // there is a page around us
   const mark = m.sent.length;
   await m.type(`${command} > /tmp/r 2>&1; host /tmp/r\n`);
   await m.until(command, () => m.sent.length > mark, ms);
@@ -139,6 +154,38 @@ const scenarios = {
   kernel: () => script("kernel", "ktest"), // processes, protection, signals, pipes, files
   library: () => script("library", "ctest"),
   shell: () => script("shell", "sh /usr/share/tests/sh.sh"),
+  async network() {
+    await script("network", "sh /usr/share/tests/net.sh", 60000);
+  },
+  async cable() { // two machines on a bad cable: every tenth packet gets lost
+    const [a, b] = await Promise.all([machine("cable-a"), machine("cable-b", 1280, 720, undefined, "192.168.86.101")]);
+    let seed = 7, lost = 0, passed = 0;
+    const connect = (from, to) => {
+      const router = from.vm.network_adapter, send = router.send.bind(router);
+      router.send = frame => {
+        const toRouter = Buffer.from(frame.subarray(0, 6)).equals(Buffer.from(router.router_mac)), all = frame[0] === 255;
+        if (toRouter || all) send(frame);
+        if (toRouter) return;
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+        if ((seed >> 16) % 10 === 0) { lost++; return; }
+        passed++;
+        const copy = frame.slice();
+        setTimeout(() => to.vm.network_adapter.receive(copy), 1);
+      };
+    };
+    await Promise.all([a.ready(), b.ready()]);
+    connect(a, b);
+    connect(b, a);
+    has(await a.sh("net"), "192.168.86.100");
+    has(await b.sh("net"), "192.168.86.101");
+    await a.type("cat /bin/cc > big; nc -l 7000 < big > got; cmp big got && echo same > r\n");
+    await sleep(1000);
+    await b.type("cat /bin/cc > big; nc 192.168.86.100 7000 < big > got; cmp big got && echo same > /tmp/t; host /tmp/t\n");
+    await b.until("the transfer", () => b.sent.some(s => s.startsWith("file same")), 50000);
+    for (let i = 0; i < 20 && !(await a.sh("cat r")).includes("same"); i++) await sleep(500); // its last packets may be late
+    ok(lost > 10, `${lost} packets lost, ${passed} arrived`);
+    has(await a.sh("cat r"), "same");
+  },
   tools: () => script("tools", "sh /usr/share/tests/tools.sh"),
   compiler: () => script("compiler", "sh /usr/share/tests/cc.sh"), // the C language, and cc compiling itself
   async disk() { // /home survives reboots, half-finished saves and a full disk

@@ -50,6 +50,7 @@ jobs:
           node tools/test.mjs windows1 windows2 phone leaks
           node tools/test.mjs reading editor games browser
           node tools/test.mjs mouse crash desktop apps compiler
+          node tools/test.mjs network cable
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
 

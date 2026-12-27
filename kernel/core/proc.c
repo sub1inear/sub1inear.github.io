@@ -506,7 +506,9 @@ static int syscall(struct regs *r) {
     switch (r->eax) { // calls whose first argument is a descriptor or a path
     case SYS_close: case SYS_read: case SYS_write: case SYS_seek: case SYS_fstat: case SYS_readdir: case SYS_dup:
     case SYS_dup2: case SYS_setcloexec: case SYS_tty:
+    case SYS_connect: case SYS_bind: case SYS_listen: case SYS_accept: case SYS_sendto: case SYS_recvfrom: case SYS_sockopt: case SYS_socknames:
         if (a >= NFILES || !(f = p->fd[a])) return -E_BADF;
+        if (r->eax >= SYS_connect && f->type != F_SOCK) return -E_INVAL;
         break;
     case SYS_open: case SYS_stat: case SYS_mkdir: case SYS_unlink: case SYS_rename: case SYS_chdir:
         PATH(a);
@@ -631,6 +633,37 @@ static int syscall(struct regs *r) {
     case SYS_tty: return sys_tty(f, b, c);
     case SYS_control: return sys_control(a, b, c);
     case SYS_sync: return disk_sync() ? 0 : -E_NOSPC;
+    case SYS_socket: {
+        struct sock *s = sock_open(a);
+        return s ? fd_new(file_sock(s), 0) : -E_INVAL;
+    }
+    case SYS_connect: return sock_connect(f->sock, b, c);
+    case SYS_bind: return sock_bind(f->sock, b);
+    case SYS_listen: return sock_listen(f->sock);
+    case SYS_accept: {
+        struct sock *s;
+        if (b && !user_ok(b, sizeof(struct sys_addr), true)) return -E_FAULT;
+        int err = sock_accept(f->sock, &s);
+        if (err) return err;
+        struct sys_addr names[2];
+        sock_names(s, names);
+        if (b) *(struct sys_addr *)b = names[1];
+        return fd_new(file_sock(s), 0);
+    }
+    case SYS_sendto: {
+        struct sys_addr to = {r->esi, r->edi};
+        c = MIN(c, 1u << 20);
+        return user_ok(b, c, false) ? sock_send(f->sock, (const u8 *)b, c, &to) : -E_FAULT;
+    }
+    case SYS_recvfrom:
+        c = MIN(c, 1u << 20);
+        if (!user_ok(b, c, true) || (r->esi && !user_ok(r->esi, sizeof(struct sys_addr), true))) return -E_FAULT;
+        return sock_receive(f->sock, (u8 *)b, c, (struct sys_addr *)r->esi);
+    case SYS_sockopt: return sock_option(f->sock, b, c);
+    case SYS_socknames:
+        if (!user_ok(b, 2 * sizeof(struct sys_addr), true)) return -E_FAULT;
+        sock_names(f->sock, (struct sys_addr *)b);
+        return 0;
     }
     return -E_NOSYS;
 }

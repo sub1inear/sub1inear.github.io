@@ -107,6 +107,8 @@ async function start() {
     vga_memory_size: 64 << 20,
     screen_container: screen,
     disable_mouse: true,
+    // A network card whose router is this page: names go to a DNS server over HTTPS, port 80 to fetch().
+    net_device: { relay_url: "fetch", dns_method: "doh" },
     disable_speaker: true,
     fastboot: true,
     autostart: true,

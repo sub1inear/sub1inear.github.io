@@ -22,6 +22,11 @@ struct file *file_tty(struct term *t) {
     f->term = term_ref(t);
     return f;
 }
+struct file *file_sock(struct sock *s) {
+    struct file *f = file_new(F_SOCK, OPEN_READ | OPEN_WRITE);
+    f->sock = s;
+    return f;
+}
 void file_pipe(struct file *ends[2]) {
     struct pipe *p = kmalloc(sizeof *p);
     p->readers = p->writers = 1;
@@ -37,6 +42,7 @@ void file_close(struct file *f) {
     if (!f || --f->refs) return;
     if (f->type == F_NODE) fs_unref(f->node);
     else if (f->type == F_TTY) term_unref(f->term);
+    else if (f->type == F_SOCK) sock_close(f->sock);
     else {
         struct pipe *p = f->pipe;
         if (f->flags & OPEN_WRITE) p->writers--;
@@ -81,6 +87,7 @@ int file_read(struct file *f, void *b, u32 n) {
     if (!n) return 0;
     if (f->type == F_PIPE) return pipe_read(f->pipe, b, n);
     if (f->type == F_TTY) return term_read(f->term, b, n);
+    if (f->type == F_SOCK) return sock_receive(f->sock, b, n, NULL);
     if (f->node->dir) return -E_ISDIR;
     u32 size = f->text ? f->size : f->node->size;
     if (f->off >= size) return 0;
@@ -94,6 +101,7 @@ int file_write(struct file *f, const void *b, u32 n) {
     if (!(f->flags & OPEN_WRITE)) return -E_BADF;
     if (!n) return 0;
     if (f->type == F_PIPE) return pipe_write(f->pipe, b, n);
+    if (f->type == F_SOCK) return sock_send(f->sock, b, n, NULL);
     if (f->type == F_TTY) {
         if (!f->term->win) return -E_IO;
         term_write(f->term, b, n);

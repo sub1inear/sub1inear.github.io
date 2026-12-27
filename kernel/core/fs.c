@@ -273,7 +273,7 @@ void fs_init(void) {
     u32 bytes = 0, count = load_image("", &bytes);
     static const struct { const char *path; int (*gen)(char *, int); } proc[] = {
         {"/proc/cpuinfo", gen_cpuinfo}, {"/proc/kmsg", gen_kmsg},       {"/proc/meminfo", gen_meminfo},
-        {"/proc/uptime", gen_uptime},   {"/proc/version", gen_version},
+        {"/proc/uptime", gen_uptime},   {"/proc/version", gen_version}, {"/proc/net", gen_net},
     };
     fs_create(NULL, "/proc", true);
     for (int i = 0; i < LEN(proc); i++) fs_create(NULL, proc[i].path, false)->gen = proc[i].gen;

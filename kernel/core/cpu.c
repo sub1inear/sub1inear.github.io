@@ -208,6 +208,11 @@ static void clock_init(void) {
     cycles_per_ms = MAX(1u, (last_tsc - start) / 20);
     cpu_mhz = MAX(1u, cycles_per_ms / 1000);
 }
+void irq_enable(int irq) {
+    u16 port = irq < 8 ? 0x21 : 0xa1;
+    outb(port, inb(port) & ~(1 << (irq & 7)));
+    if (irq >= 8) outb(0x21, inb(0x21) & ~4);
+}
 static void on_irq(int irq) {
     clock_update();
     if (irq == 1 || irq == 12) {
@@ -218,6 +223,7 @@ static void on_irq(int irq) {
         }
     } else if (irq == 4)
         while (inb(COM1 + 5) & 1) host_byte(inb(COM1));
+    else if (irq) card_irq(irq);
     if (irq >= 8) outb(0xa0, 0x20);
     outb(0x20, 0x20);
 }

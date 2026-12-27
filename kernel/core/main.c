@@ -65,6 +65,7 @@ void kmain(void) {
     gfx_init();
     input_init();
     rnd_seed(now_epoch() * 2654435761u ^ rdtsc());
+    net_init();
     control_init();
     show_log();
     settings_load();

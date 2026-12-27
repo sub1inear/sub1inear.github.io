@@ -77,6 +77,8 @@ static inline void outb(u16 p, u8 v) { __asm__ volatile("outb %0,%1" ::"a"(v), "
 static inline void outw(u16 p, u16 v) { __asm__ volatile("outw %0,%1" ::"a"(v), "Nd"(p)); }
 static inline u8 inb(u16 p) { u8 v; __asm__ volatile("inb %1,%0" : "=a"(v) : "Nd"(p)); return v; }
 static inline u16 inw(u16 p) { u16 v; __asm__ volatile("inw %1,%0" : "=a"(v) : "Nd"(p)); return v; }
+static inline void outl(u16 p, u32 v) { __asm__ volatile("outl %0,%1" ::"a"(v), "Nd"(p)); }
+static inline u32 inl(u16 p) { u32 v; __asm__ volatile("inl %1,%0" : "=a"(v) : "Nd"(p)); return v; }
 static inline u32 rdtsc(void) { u32 a, d; __asm__ volatile("rdtsc" : "=a"(a), "=d"(d)); (void)d; return a; }
 
 void cpu_init(void);
@@ -190,7 +192,7 @@ void disk_erase(void);
 bool disk_usage(u32 *used, u32 *total); // in bytes; false without a disk
 
 // ---------------------------------------------------------------- core/file.c
-enum { F_NODE, F_PIPE, F_TTY };
+enum { F_NODE, F_PIPE, F_TTY, F_SOCK };
 #define E_RESTART 512 // inside the kernel: a signal came first, repeat the call after it
 struct file {
     int type, refs, flags;
@@ -199,12 +201,21 @@ struct file {
     struct node *node;
     struct pipe *pipe;
     struct term *term;
+    struct sock *sock;
 };
-struct file *file_node(struct node *n, int flags), *file_tty(struct term *t), *file_ref(struct file *f);
+struct file *file_sock(struct sock *s), *file_node(struct node *n, int flags), *file_tty(struct term *t), *file_ref(struct file *f);
 void file_pipe(struct file *ends[2]); // read, write
 void file_close(struct file *f);
 int file_read(struct file *f, void *b, u32 n), file_write(struct file *f, const void *b, u32 n);
 int file_seek(struct file *f, int off, int whence);
+
+// ---------------------------------------------------------------- net/
+void net_init(void), card_irq(int irq), irq_enable(int irq);
+struct sock *sock_open(int type);
+void sock_close(struct sock *s), sock_names(struct sock *s, struct sys_addr out[2]); // ours, theirs
+int sock_connect(struct sock *s, u32 ip, u16 port), sock_bind(struct sock *s, u16 port), sock_listen(struct sock *s), sock_accept(struct sock *s, struct sock **out);
+int sock_send(struct sock *s, const u8 *b, u32 n, const struct sys_addr *to), sock_receive(struct sock *s, u8 *b, u32 n, struct sys_addr *from);
+int sock_option(struct sock *s, int what, u32 v), gen_net(char *b, int cap);
 
 // ---------------------------------------------------------------- core/proc.c
 #define NFILES 32
