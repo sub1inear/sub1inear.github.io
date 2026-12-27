@@ -33,6 +33,7 @@ enum {
 // signal << 8 | 0x7f for a stop.
 enum { WAIT_NOHANG = 1, WAIT_STOPPED = 2 };
 
+// time(out): out[0] is UTC in seconds since 1970, out[1] the local offset in minutes
 // tty(fd, op, arg)
 enum {
     TTY_SIZE,  // returns rows << 16 | columns

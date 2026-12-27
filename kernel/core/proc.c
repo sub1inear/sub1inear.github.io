@@ -528,8 +528,9 @@ static int syscall(struct regs *r) {
         sleep_ms(MIN(a, 0x7fffffffu));
         return pending(p) ? -E_INTR : 0;
     case SYS_time:
-        if (!user_ok(a, 4, true)) return -E_FAULT;
-        *(u32 *)a = now_epoch();
+        if (!user_ok(a, 8, true)) return -E_FAULT;
+        ((u32 *)a)[0] = now_epoch() - tz_minutes * 60;
+        ((int *)a)[1] = tz_minutes;
         return 0;
     case SYS_ticks:
         if (!user_ok(a, 4, true)) return -E_FAULT;

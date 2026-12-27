@@ -157,6 +157,10 @@ const scenarios = {
     await m.type("ktest > /tmp/k\nhost /tmp/k\n");
     await m.until("kernel tests", () => m.sent.length > mark, 60000);
     ok(m.sent[mark] === "file ok", m.sent[mark]);
+    const second = m.sent.length;
+    await m.type("ctest > /tmp/c\nhost /tmp/c\n");
+    await m.until("C library tests", () => m.sent.length > second, 60000);
+    ok(m.sent[second] === "file ok", m.sent[second]);
     await m.type("ktest 7 && echo bad > /tmp/x || true\n"); // a second run, with another exit code
     ok(!m.log.includes("panic"), "no panic");
   },

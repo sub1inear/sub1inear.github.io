@@ -158,7 +158,7 @@ def compile_all(sources, folder, *flags):
 
 def build_programs():
     """user/bin/NAME.c, linked with everything in user/lib, becomes /bin/NAME."""
-    flags = [f"-I{ROOT / 'user/lib'}", f"-I{ROOT / 'kernel'}", "-ffunction-sections", "-fdata-sections"]
+    flags = [f"-I{ROOT / 'user/include'}", f"-I{ROOT / 'user/lib'}", f"-I{ROOT / 'kernel'}", "-ffunction-sections", "-fdata-sections"]
     lib = compile_all(sorted((ROOT / "user/lib").glob("*.[cS]")), OUT / "user/lib", *flags)
     programs = compile_all(sorted((ROOT / "user/bin").glob("*.c")), OUT / "user/bin", *flags)
     shutil.rmtree(OUT / "bin", ignore_errors=True)
