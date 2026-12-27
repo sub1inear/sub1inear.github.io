@@ -80,6 +80,13 @@ R(notify) {
     toast("%s", b);
     return 0;
 }
+R(clipboard) { // the page has put text into our mailbox and wants it pasted
+    UNUSED;
+    if (argc != 2) return 1;
+    clipboard_paste(atoi(argv[1]));
+    key_press(K_CTRL | 'v');
+    return 0;
+}
 R(tz) {
     UNUSED;
     if (argc > 1) settings_page_tz(CLAMP(atoi(argv[1]), -900, 900));
@@ -110,7 +117,7 @@ R(shutdown) { UNUSED; disk_sync(); poweroff(); }
 R(crash) { UNUSED; __asm__ volatile("ud2"); return 0; }
 
 static const struct { const char *name; request f; } requests[] = {
-    {"blog", r_blog}, {"browse", r_browse}, {"crash", r_crash}, {"display", r_display}, {"edit", r_edit}, {"host", r_host},
+    {"blog", r_blog}, {"browse", r_browse}, {"clipboard", r_clipboard}, {"crash", r_crash}, {"display", r_display}, {"edit", r_edit}, {"host", r_host},
     {"notify", r_notify}, {"open", r_open}, {"ps", r_ps}, {"reboot", r_reboot}, {"reset", r_reset}, {"shutdown", r_shutdown}, {"tz", r_tz},
 };
 int control(struct node *cwd, int argc, char **argv, char *b, int cap) { // -1: no such request

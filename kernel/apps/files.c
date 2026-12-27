@@ -26,6 +26,7 @@ void file_glyph(struct node *n, char *b, int cap) {
     if (n->dir) g = "/";
     else if (ends(n->name, ".app")) { launcher(n, "icon", b, cap); if (*b && text_cols(b) <= 3) return; g = "×"; }
     else if (ends(n->name, ".md") || ends(n->name, ".txt")) g = "Aa";
+    else if (ends(n->name, ".bmp")) g = "▒";
     else if (ends(n->name, ".sh")) g = "$";
     else if (ends(n->name, ".c") || ends(n->name, ".h")) g = "C";
     else if (fs_load(n) && n->size > 4 && !memcmp(n->data, "\177ELF", 4)) g = ">";
@@ -110,7 +111,7 @@ void open_file(struct node *n) {
         if (*run) control_host(run);
         else toast("%s does not say what to run.", n->name);
     } else if (ends(p, ".md")) open_reader(p, "read", NULL);
-    else if (starts(p, "/usr/share/img/")) toast("Images open inside the documents that use them.");
+    else if (open_picture(n)) return;
     else if (n->gen) toast("%s is generated; use cat.", p);
     else if (fs_load(n) && n->size > 4 && !memcmp(n->data, "\177ELF", 4)) term_open(80, 24, p);
     else open_editor(n);

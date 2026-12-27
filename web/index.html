@@ -125,7 +125,7 @@ async function start() {
   });
 
   // ---- from the kernel: log lines, and framed messages (STX verb arg ETX)
-  let line = "", message = null, booted = false;
+  let line = "", message = null, booted = false, mailbox = null;
   emulator.add_listener("serial0-output-byte", byte => {
     if (byte === 2) message = "";
     else if (byte === 3 && message !== null) { receive(message); message = null; }
@@ -144,6 +144,8 @@ async function start() {
     if (verb === "saved") home.saved();
     if (verb === "ready" && home.note) command("notify " + home.note);
     if (verb === "ready" && location.hash.length > 1) openHash();
+    if (verb === "mailbox") mailbox = arg.split(" ").map(Number);
+    if (verb === "copy") navigator.clipboard?.writeText(new TextDecoder().decode(Uint8Array.from(arg, c => c.charCodeAt(0)))).catch(() => {});
     if (verb === "embed") embed(...arg.split(" "));
     if (verb === "web") web.open(arg);
     if (verb === "webback") web.back(arg);
@@ -247,6 +249,19 @@ async function start() {
       mode = next;
       command(`display ${mode.w} ${mode.h} ${mode.scale * 25}`);
     }, 200);
+  });
+
+  // Pasting: the kernel gets the text, then sees a Ctrl-V. Its own keyboard
+  // must not see the real one, or this page would never hear of the paste.
+  addEventListener("keydown", e => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v" && mailbox) e.stopImmediatePropagation();
+  }, true);
+  addEventListener("paste", e => {
+    if (!mailbox) return;
+    const bytes = new TextEncoder().encode(e.clipboardData.getData("text").replace(/\r\n?/g, "\n")).slice(0, mailbox[1]);
+    if (bytes.length) emulator.write_memory(bytes, mailbox[0]);
+    command("clipboard " + bytes.length);
+    e.preventDefault();
   });
 
   // ---- on-screen keyboards deliver text, not key presses

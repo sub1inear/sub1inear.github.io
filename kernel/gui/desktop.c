@@ -118,7 +118,10 @@ static void draw_icon(struct icon *c, int x, int y, bool lit) {
     fill_round(&back, tx, y + 4, 46, 42, 9, lit ? C_ACCENT : C_EDGE);
     if (!lit) fill_round(&back, tx + 1, y + 5, 44, 40, 8, C_PANEL);
     text(&back, &F_HEAD, tx + (46 - gw) / 2, y + 12, c->glyph, lit ? C_BG : C_ACCENT);
-    text(&back, &F_TEXT, x + (ICON_W - text_cols(c->label) * 8) / 2, y + 47, c->label, lit ? C_WHITE : 0xb9b8b4);
+    int lx = x + (ICON_W - text_cols(c->label) * 8) / 2;
+    bool photo = settings.wallpaper[0] == '/'; // it may be light, so the label gets an outline
+    for (int i = 0; photo && i < 9; i++) text(&back, &F_TEXT, lx + i % 3 - 1, y + 46 + i / 3, c->label, C_BG);
+    text(&back, &F_TEXT, lx, y + 47, c->label, lit || photo ? C_WHITE : 0xb9b8b4);
 }
 void desktop_draw(void) {
     for (int i = 0; i < nicons; i++) {

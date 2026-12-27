@@ -1,0 +1,2 @@
+run open paint
+icon ●

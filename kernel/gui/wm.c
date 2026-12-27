@@ -435,7 +435,8 @@ static void on_context(void) {
     // Seen by the window as a click first, so that what is under the mouse gets selected.
     w->mx = mx - w->x;
     w->my = my - w->y;
-    w->clicked = w->dirty = true;
+    w->clicked = !w->keep_selection;
+    w->dirty = true;
     want_context = w;
 }
 // Would the window look different with the mouse at x, y?
@@ -514,18 +515,22 @@ static void on_mouse(struct event *e) {
         target->wheel += e->wheel;
     }
 }
+void key_press(int k) {
+    Win *w = top_win();
+    if (k && menu.n) menu_close();
+    else if (k && w && w->key) {
+        if (!w->shift_keys) {
+            k &= ~K_SHIFT;
+            if ((k & K_CTRL) && (k & ~K_CTRL) >= K_UP) k &= ~K_CTRL;
+        }
+        w->key(w, k);
+        w->dirty = true;
+    }
+}
 static void handle(struct event *e) {
     if (e->type == EV_MOUSE) on_mouse(e);
     else if (e->type == EV_HOST) control_host(host_cmd);
-    else {
-        int k = key_translate(e->key, e->down);
-        Win *w = top_win();
-        if (k && menu.n) menu_close();
-        else if (k && w && w->key) {
-            w->key(w, k);
-            w->dirty = true;
-        }
-    }
+    else key_press(key_translate(e->key, e->down));
 }
 
 // Page content cannot be stacked between our windows, so it is shown only

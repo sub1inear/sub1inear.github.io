@@ -170,6 +170,7 @@ int term_read(struct term *t, char *b, int n) {
 static void resize(Win *w) {
     struct term *t = w->data;
     struct term old = *t;
+    t->sel_from = t->sel_to = 0;
     t->cols = MAX(20, (w->w - 2 * PAD - 8) / CW);
     t->rows = MAX(4, (w->h - 2 * PAD) / CH);
     if (t->cols != old.cols) {
@@ -182,6 +183,37 @@ static void resize(Win *w) {
     if (t->cy - t->top >= t->rows) t->top = t->cy - t->rows + 1;
     kfree(t->shown);
     t->shown = kmalloc(t->rows * t->cols * sizeof(struct cell));
+}
+static void copy_selection(struct term *t) {
+    int a = MIN(t->sel_from, t->sel_to), b = MAX(t->sel_from, t->sel_to), n = 0, end = 0;
+    char *s = kmalloc((b - a) * 3 + (b - a) / t->cols + 8);
+    for (int i = a; i < b; i++) {
+        struct cell *c = row(t, i / t->cols) + i % t->cols;
+        n += glyph_utf8(c->fg ? c->g : 0, s + n);
+        if (c->fg && c->g) end = n; // spaces at the end of a line are not text
+        if (i % t->cols == t->cols - 1 || i == b - 1) {
+            bool full = c->fg && c->g && i % t->cols == t->cols - 1; // the line goes on below
+            n = end;
+            if (i < b - 1 && !full) s[n++] = '\n';
+            end = n;
+        }
+    }
+    if (n) clipboard_set(s, n);
+    kfree(s);
+    t->sel_from = t->sel_to = 0;
+}
+static void paste(struct term *t) {
+    for (const char *p = clipboard_get(); *p && t->kw - t->kr < LEN(t->keys) - 1; p++)
+        if (*p == '\n' || *p == '\t' || (*p >= ' ' && *p < 127)) t->keys[t->kw++ % LEN(t->keys)] = *p;
+    wakeup(t);
+}
+static void m_copy(Win *w) { copy_selection(w->data); }
+static void m_paste(Win *w) { paste(w->data); }
+static void m_clear(Win *w) { term_clear(w->data); struct term *t = w->data; t->keys[t->kw++ % LEN(t->keys)] = K_CTRL | 'l'; wakeup(t); }
+static void context(Win *w) {
+    struct term *t = w->data;
+    const struct menu_item items[] = {{"Copy", m_copy, t->sel_from == t->sel_to}, {"Paste", m_paste, !*clipboard_get()}, {NULL, NULL, false}, {"Clear", m_clear, false}};
+    menu_open(items, LEN(items), w);
 }
 static void draw(Win *w) {
     struct term *t = w->data;
@@ -206,6 +238,10 @@ static void draw(Win *w) {
     // Only cells that differ from what is on show are drawn again.
     int first = t->top - t->scroll, lo = t->rows, hi = -1;
     bool focus = wins[nwins - 1] == w;
+    int at = (first + CLAMP((w->my - PAD) / CH, 0, t->rows - 1)) * t->cols + CLAMP((w->mx - PAD + CW / 2) / CW, 0, t->cols);
+    if (w->clicked && !w->active) w->active = 2, t->sel_from = t->sel_to = at;
+    else if (w->active == 2) t->sel_to = CLAMP(at, 0, (MAX(t->cy + 1, t->cleared)) * t->cols);
+    int sel0 = MIN(t->sel_from, t->sel_to), sel1 = MAX(t->sel_from, t->sel_to);
     for (int j = 0; j < t->rows; j++) {
         struct cell *c = first + j < MAX(t->cy + 1, t->cleared) ? row(t, first + j) : NULL, *old = t->shown + j * t->cols;
         for (int i = 0; i < t->cols; i++, old++) {
@@ -213,6 +249,8 @@ static void draw(Win *w) {
             struct cell now = {0};
             if (c && c[i].fg) now = c[i];
             now.attr |= cursor * A_CURSOR;
+            int here = (first + j) * t->cols + i;
+            if (here >= sel0 && here < sel1) now.fg = MAX(now.fg, 1), now.attr ^= A_INVERSE;
             if (!memcmp(&now, old, sizeof now)) continue;
             *old = now;
             lo = MIN(lo, j);
@@ -239,6 +277,11 @@ static void key(Win *w, int k) {
     if (k == K_PGUP) { t->scroll += t->rows / 2; return; }
     if (k == K_PGDN) { t->scroll -= t->rows / 2; return; }
     t->scroll = 0;
+    if (t->sel_from != t->sel_to) {
+        if (k == (K_CTRL | 'c')) { copy_selection(t); return; }
+        t->sel_from = t->sel_to = 0;
+    }
+    if (k == (K_CTRL | 'v')) { paste(t); return; }
     int sig = !t->fgpg || t->raw ? 0 : k == (K_CTRL | 'c') ? SIG_INT : k == (K_CTRL | 'z') ? SIG_TSTP
               : k == (K_CTRL | '|') ? SIG_QUIT : 0; // backslash; ctrl folds it to |
     if (sig) {
@@ -269,6 +312,8 @@ struct term *term_open(int cols, int rows, const char *first_command) {
     w->key = key;
     w->resized = resize;
     w->closed = closed;
+    w->context = context;
+    w->keep_selection = true;
     t->win = w;
     t->fg = 7;
     t->lines = 600;

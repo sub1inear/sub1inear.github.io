@@ -17,8 +17,21 @@ bool ui_hover(Win *w, int x, int y, int bw, int bh) {
     return w->mx >= x && w->mx < x + bw && w->my >= y && w->my < y + bh;
 }
 // ---- one line of text --------------------------------------------------------------
-static char *clipboard;
+static char *clipboard, *mailbox; // the page writes to the mailbox
+#define MAILBOX (64 << 10)
+void clipboard_init(void) {
+    char b[40];
+    mailbox = kmalloc(MAILBOX);
+    snprintf(b, sizeof b, "%u %u", (u32)mailbox, MAILBOX);
+    host_send("mailbox", b);
+}
+static void keep(const char *s, int n);
+void clipboard_paste(int n) { keep(mailbox, CLAMP(n, 0, MAILBOX)); }
 void clipboard_set(const char *s, int n) {
+    keep(s, n);
+    if (host_present && n < MAILBOX) host_send("copy", clipboard);
+}
+static void keep(const char *s, int n) {
     kfree(clipboard);
     clipboard = kmalloc(n + 1);
     memcpy(clipboard, s, n);
@@ -219,7 +232,7 @@ static int code_rows(const char *p, int cols) {
     for (; *p && *p != '\n'; n++) utf8_glyph(&p);
     return MAX(1, (n + cols - 1) / cols);
 }
-static void code_line(Surf *s, const char *p, int x, int y, int cols) {
+void code_colors(const char *p, u32 *colors, int cap) {
     int col = 0;
     while (*p && *p != '\n') {
         const char *e = p + 1;
@@ -236,11 +249,16 @@ static void code_line(Surf *s, const char *p, int x, int y, int cols) {
             c = *p >= '0' && *p <= '9' ? C_BLUE : is_keyword(p, e - p) ? C_ACCENT : *e == '(' ? C_YELLOW : C_TEXT;
         }
         while (p < e) {
-            int g = utf8_glyph(&p);
-            draw_glyph(s, &F_TEXT, x + col % cols * 8, y + col / cols * 18, g, c);
-            col++;
+            utf8_glyph(&p);
+            if (col < cap) colors[col++] = c;
         }
     }
+}
+static void code_line(Surf *s, const char *p, int x, int y, int cols) {
+    u32 colors[400];
+    code_colors(p, colors, LEN(colors));
+    for (int col = 0; *p && *p != '\n'; col++)
+        draw_glyph(s, &F_TEXT, x + col % cols * 8, y + col / cols * 18, utf8_glyph(&p), col < LEN(colors) ? colors[col] : C_TEXT);
 }
 static const char *next_line(const char *p) {
     while (*p && *p != '\n') p++;

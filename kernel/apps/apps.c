@@ -20,6 +20,8 @@ const struct app apps[] = {
     {"ardudemon", "play ArduDemon, my dungeon crawler", open_ardudemon},
     {"dungeon", "how ArduDemon builds its levels", open_dungeon},
     {"monitor", "tasks, windows and memory", open_monitor},
+    {"calc", "calculator", open_calc},
+    {"paint", "draw pictures", open_paint},
     {"files", "look through the files", open_home},
     {"settings", "colors, clock, storage", open_settings},
 };

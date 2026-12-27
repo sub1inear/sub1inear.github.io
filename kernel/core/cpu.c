@@ -111,7 +111,7 @@ static void host_byte(u8 b) {
     }
 }
 
-int key_translate(int sc, bool down) {
+static int translate(int sc, bool down, bool *shifted) {
     static const char lower[] = "\0\0331234567890-=\b\tqwertyuiop[]\n\0asdfghjkl;'`\0\\zxcvbnm,./\0*\0 ";
     static const char upper[] = "\0\033!@#$%^&*()_+\b\tQWERTYUIOP{}\n\0ASDFGHJKL:\"~\0|ZXCVBNM<>?\0*\0 ";
     // Modifiers are tracked here, not read from key_held: by the time an event
@@ -122,6 +122,13 @@ int key_translate(int sc, bool down) {
     case 0x1d: case 0x9d: ctrl[sc == 0x9d] = down; return 0;
     }
     if (!down) return 0;
+    *shifted = shift[0] || shift[1];
+    if (ctrl[0] || ctrl[1]) switch (sc) {
+    case 0xcb: return K_CTRL | K_LEFT;
+    case 0xcd: return K_CTRL | K_RIGHT;
+    case 0xc7: return K_CTRL | K_HOME;
+    case 0xcf: return K_CTRL | K_END;
+    }
     switch (sc) {
     case 0x3a: caps = !caps; return 0;
     case 0xc8: return K_UP;
@@ -143,6 +150,12 @@ int key_translate(int sc, bool down) {
     if (caps && lower[sc] >= 'a' && lower[sc] <= 'z') c ^= 0x20;
     if (ctrl[0] || ctrl[1]) return c ? K_CTRL | (c | 0x20) : 0;
     return c;
+}
+
+int key_translate(int sc, bool down) {
+    bool shifted = false;
+    int k = translate(sc, down, &shifted);
+    return shifted && (k & ~K_CTRL) >= K_UP ? k | K_SHIFT : k;
 }
 
 // ---- interrupts -------------------------------------------------------------

@@ -49,7 +49,7 @@ jobs:
           node tools/test.mjs tools jobs terminal disk
           node tools/test.mjs windows1 windows2 phone leaks
           node tools/test.mjs reading editor games browser
-          node tools/test.mjs mouse crash desktop
+          node tools/test.mjs mouse crash desktop apps
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
 

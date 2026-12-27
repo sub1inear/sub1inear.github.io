@@ -108,7 +108,7 @@ extern char host_cmd[128]; // set by event_pop for EV_HOST
 extern bool host_present; // the web page has spoken to us
 extern bool key_held[256];
 
-enum { K_UP = 256, K_DOWN, K_LEFT, K_RIGHT, K_HOME, K_END, K_PGUP, K_PGDN, K_DEL, K_F1, K_F2, K_CTRL = 0x1000 };
+enum { K_UP = 256, K_DOWN, K_LEFT, K_RIGHT, K_HOME, K_END, K_PGUP, K_PGDN, K_DEL, K_F1, K_F2, K_CTRL = 0x1000, K_SHIFT = 0x2000 }; // K_SHIFT: with arrows and such, for windows that ask
 // Feed every key event in order. Returns ASCII, K_*, or 0; ctrl-c is K_CTRL|'c'.
 int key_translate(int scancode, bool down);
 
@@ -290,6 +290,13 @@ struct image {
 struct image *image_find(const char *name);
 void draw_image(Surf *s, struct image *im, int x, int y, int w, int h, int frame);
 void draw_wallpaper(Surf *s);
+void draw_pixels(Surf *s, const u32 *px, int iw, int ih, int x, int y, int w, int h);
+int glyph_utf8(int g, char *b); // returns its length
+
+// ---------------------------------------------------------------- gui/picture.c
+u32 *picture_load(struct node *n, int *w, int *h);
+bool picture_save(struct node *n, const u32 *px, int w, int h);
+
 float curve_log(float t); // the logo curve, 0..1 -> 0..1
 
 // ---------------------------------------------------------------- gui/wm.c
@@ -307,6 +314,8 @@ struct win {
     void (*context)(Win *); // right click
     bool watches; // redraw when files change
     bool fixed;   // cannot be resized
+    bool shift_keys;     // wants to know about shift with the arrow keys
+    bool keep_selection; // a right click is no click
     void *data;
     bool dirty, closing, minimized, maximized;
     int rx, ry, rw, rh; // geometry to restore after maximize
@@ -336,6 +345,7 @@ void win_focus(Win *w);
 void win_place(Win *w, int x, int y);
 void damage_title(Win *w); // after changing w->title
 void wm_task(void *arg);
+void key_press(int k); // as if typed
 void toast(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void open_url(const char *url);
 void damage(int x, int y, int w, int h);
@@ -374,7 +384,9 @@ int ui_scroll(Win *w, int id, int x, int y, int bw, int bh, int pos, int content
 struct field { char s[256]; int pos; bool all; }; // one line of text; all: selected
 void field_set(struct field *f, const char *s), field_key(struct field *f, int key);
 void ui_field(Win *w, int x, int y, int bw, struct field *f, bool focus); // height 28
-void clipboard_set(const char *s, int n);
+void clipboard_set(const char *s, int n); // also tells the web page
+void clipboard_init(void), clipboard_paste(int n); // the page left n bytes in our buffer
+void code_colors(const char *line, u32 *colors, int cap); // one for each column
 const char *clipboard_get(void);
 const char *ui_link_at_mouse(void); // in the document drawn last, or NULL
 void ui_bar(Win *w, int x, int y, int bw, int bh, int pct, u32 c);
@@ -392,7 +404,8 @@ struct term {
     struct cell *cells, *shown; // shown: what the window has now
     int bar;                    // and the state of its scrollbar
     int fg, bg, attr, esc, escn, escv[8];
-    int keys[64], kr, kw;
+    int keys[4096], kr, kw;
+    int sel_from, sel_to; // selected cells, counted from the first line ever; equal: none
     int refs, fgpg; // fgpg: the process group that has the keyboard, or 0
     bool raw, eof, hidden, escq; // hidden: no cursor; escq: ESC [ ?
     int cleared; // lines before this one are in use
@@ -419,6 +432,8 @@ bool app_open(const char *name);
 void open_reader(const char *dir, const char *title, const char *slug);
 void open_file(struct node *n);
 void open_editor(struct node *n);
+bool open_picture(struct node *n); // false if it is none
+void open_paint_file(struct node *n), open_paint(void), open_calc(void);
 void open_files(const char *path), open_settings(void);
 void file_glyph(struct node *n, char *b, int cap), file_label(struct node *n, char *b, int cap);
 void file_move_into(struct node *n, struct node *dir), file_trash(struct node *n);

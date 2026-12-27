@@ -70,6 +70,7 @@ void kmain(void) {
     settings_load();
     desktop_start();
     task_spawn("wm", wm_task, NULL);
+    clipboard_init();
     host_send("ready", "");
     for (;;) task_block(); // init has nothing left to do
 }

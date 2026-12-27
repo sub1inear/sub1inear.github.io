@@ -223,17 +223,97 @@ const scenarios = {
     m.shot("blog-scrolled");
     ok(!m.log.includes("panic"), "no panic");
   },
-  async editor() {
+  async editor() { // selection, undo, search, and the clipboard they share with the terminal
     const m = await machine("editor");
     await m.ready();
+    const ctrl = async code => { await m.scan(0x1d, code, code | 0x80, 0x9d); await sleep(60); };
+    const shift = async code => { await m.scan(0x2a, 0xe0, code, 0xe0, code | 0x80, 0xaa); await sleep(30); };
+    const [A, C, F, S, V, X, Y, Z] = [0x1e, 0x2e, 0x21, 0x1f, 0x2f, 0x2d, 0x15, 0x2c];
+    const saved = async () => { await ctrl(S); const k = m.sent.length; m.host("host notes.txt"); await m.until("notes", () => m.sent.length > k); return m.sent[k].slice(5); };
     m.host("edit notes.txt");
     await sleep(200);
-    await m.type("hello from the editor\nsecond line");
-    await m.scan(0x1d, 0x1f, 0x9f, 0x9d);
+    await m.type("hello from the editor\n    second line");
+    ok(await saved() === "hello from the editor\n    second line", "typed and saved");
+    await m.type("\nthird"); // indented like the line above
+    await shift(0x47); // up to the start of the word
+    await ctrl(X);
+    await ctrl(V); await ctrl(V);
+    ok(await saved() === "hello from the editor\n    second line\n    thirdthird", "cut and paste");
+    await ctrl(Z); await ctrl(Z); await ctrl(Y);
+    ok(await saved() === "hello from the editor\n    second line\n    third", "undo and redo");
+    await ctrl(F);
+    await m.type("FROM\n");
+    await m.scan(0x01, 0x81);
     m.shot("editor");
+    await m.type("to");
+    ok(await saved() === "hello to the editor\n    second line\n    third", "search and replace");
+    await ctrl(A); await ctrl(C);
+    ok(m.sent.includes("copy hello to the editor\n    second line\n    third"), "the page hears of it");
+    const [, at] = m.sent.find(s => s.startsWith("mailbox ")).split(" ").map(Number);
+    m.vm.write_memory(new TextEncoder().encode("echo from outside > /tmp/o"), at);
     m.host("open term");
+    await sleep(400);
+    m.host("clipboard 26"); // pasted by the page
+    await sleep(200);
+    await m.type("; cat /tmp/o\n");
+    ok(await m.readFile("/tmp/o") === "from outside", "pasted into the terminal");
+    ok(!m.log.includes("panic"), "no panic");
+  },
+  async apps() { // calculator, paint and the image viewer
+    const m = await machine("apps");
+    await m.ready();
+    const ctrl = async code => { await m.scan(0x1d, code, code | 0x80, 0x9d); await sleep(60); };
+    const place = async app => { // where the window is, by its orange tag
+      const hits = [];
+      await sleep(300);
+      for (let tries = 0; tries < 20 && !hits.length; tries++, await sleep(200)) {
+      const px = m.pixels();
+      for (let y = 30; y < 700 && !hits.length; y++) for (let x = 90; x < 1200; x++) {
+        const o = (y * 1280 + x) * 4;
+        if (px.readUInt32LE(o) === 0xe87932 && px.readUInt32LE(o + 40) === 0xe87932 && px.readUInt32LE(o + 1280 * 4 * 17) === 0xe87932 && px.readUInt32LE(o - 4) === 0x2c2d30) { hits.push(x - 10, y + 23); break; }
+      }
+      }
+      if (!hits.length) m.shot("missing");
+      ok(hits.length, app + " is in front");
+      return hits;
+    };
+    m.host("calc");
+    await place("calc");
+    const copied = () => m.sent.filter(s => /^copy( |$)/.test(s)).at(-1);
+    for (const [sum, answer] of [["2+3*4", "14"], ["(1+2)^10/3", "19683"], ["sqrt(2)", "1.41421356237"], ["0.1+0.2", "0.3"], ["sin(pi/2)+ln(e)", "2"], ["2^0.5", "1.41421356237"], ["1/3", "0.333333333333"], ["-2^2", "-4"], ["10^20", "1e20"], ["log(1000)", "3"], ["2(3)4", ""], ["1/0", ""], ["q", ""], ["((", ""], ["7", "7"]]) {
+      await m.scan(0x01, 0x81);
+      await m.type(sum);
+      const before = m.sent.length;
+      await ctrl(0x2e);
+      await m.until("an answer to " + sum, () => m.sent.slice(before).some(s => s.startsWith("copy")), 5000).catch(e => { m.shot("missing"); throw e; });
+      ok(copied().trim() === ("copy " + answer).trim(), `${sum} is ${answer}, not ${copied()}`);
+    }
+    m.shot("calc");
+    m.host("paint");
+    const [x, y] = await place("paint"), at = (a, b) => [x + 92 + 74 + a, y + 70 + b]; // the canvas starts there
+    const drag = async (from, to) => { m.mouse(...from); await sleep(30); m.mouse(...from, 1); await sleep(30); for (let i = 1; i <= 6; i++) { m.mouse(...from.map((v, k) => v + (to[k] - v) * i / 6 | 0), 1); await sleep(30); } m.mouse(...to); await sleep(60); };
+    const pick = async (i) => m.click(x + 40, y + 16 + i * 26);
+    await pick(4); await drag(at(40, 40), at(200, 160)); // an oval
+    await m.click(x + 8 + 10, y + 12 + 7 * 26 + 26 * 2 + 10); // green
+    await pick(5); await m.click(...at(120, 100)); // filled
+    await pick(3); await drag(at(250, 50), at(380, 200)); // a box
+    m.shot("paint");
+    await ctrl(0x1f);
     await sleep(300);
-    has(await m.sh("cat notes.txt"), "hello from the editor\nsecond line");
+    await m.type("art\n");
+    await sleep(300);
+    m.host("open Pictures/art.bmp");
+    await place("view");
+    m.shot("view");
+    const px = m.pixels(), green = [];
+    for (let o = 0; o < px.length; o += 4) if (px.readUInt32LE(o) === 0x3db74e) green.push(o);
+    ok(green.length > 5000, "the drawing was saved and shown");
+    m.host("echo 'wallpaper /home/sub1inear/Pictures/art.bmp' > .settings");
+    await sleep(800);
+    m.shot("wallpaper");
+    m.host("printf BM123 > bad.bmp; open bad.bmp; open /usr/share/img/ardudemon");
+    await sleep(500);
+    m.shot("image");
     ok(!m.log.includes("panic"), "no panic");
   },
   windows1: () => windows("windows1", ["projects", "timeline", "search"]),
@@ -438,7 +518,9 @@ const scenarios = {
     };
     const [icon, row] = [(c, r) => [54 + c * 88, 64 + r * 67], (y, i) => y + 17 + i * 26];
     await drag(...icon(0, 3), ...icon(3, 1)); // Blog to an empty place
-    has(await ask("cat Desktop/.layout"), "Blog.app|3|1");
+    let layout = "";
+    for (let i = 0; i < 20 && !layout.includes("Blog.app|3|1"); i++, await sleep(250)) layout = await ask("cat Desktop/.layout");
+    has(layout, "Blog.app|3|1");
     ok(await ask("ps | grep -c blog") === "0", "dragging does not open");
     m.host("mkdir Desktop/stuff; echo hello > Desktop/note.txt");
     await sleep(500);
@@ -477,7 +559,7 @@ const scenarios = {
     await sleep(1500);
     m.shot("reset");
     const after = await ask("{ cat keep.txt; ls Desktop | grep -c app; ls .settings 2>&1 | grep -c No; }");
-    ok(after === "mine\n13\n1", "reset keeps files and brings icons back: " + after);
+    ok(after === "mine\n15\n1", "reset keeps files and brings icons back: " + after);
     ok(!m.log.includes("panic"), "no panic");
   },
   async phone() {

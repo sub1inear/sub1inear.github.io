@@ -176,6 +176,12 @@ int utf8_glyph(const char **p) {
         if (extra_glyphs[i] == v) return 95 + i;
     return '?' - 32;
 }
+int glyph_utf8(int g, char *b) {
+    int v = g < 95 ? g + 32 : g - 95 < LEN(extra_glyphs) ? extra_glyphs[g - 95] : '?';
+    if (v < 0x80) return b[0] = v, 1;
+    if (v < 0x800) return b[0] = 0xc0 | v >> 6, b[1] = 0x80 | (v & 63), 2;
+    return b[0] = 0xe0 | v >> 12, b[1] = 0x80 | (v >> 6 & 63), b[2] = 0x80 | (v & 63), 3;
+}
 int text_cols(const char *s) {
     int n = 0;
     for (; *s; s++) n += (*s & 0xc0) != 0x80;
@@ -281,6 +287,25 @@ void draw_image(Surf *s, struct image *im, int x, int y, int w, int h, int f) {
         copy32(s->px + j * s->pw + cx0, cache[hit].px + (j - oy) * pw + cx0 - ox, cx1 - cx0);
 }
 
+// Any picture at any size: averaged when it shrinks, square pixels when it grows.
+void draw_pixels(Surf *s, const u32 *px, int iw, int ih, int x, int y, int w, int h) {
+    int ox = PX(x), oy = PX(y), pw = PX(x + w) - ox, ph = PX(y + h) - oy;
+    if (pw < 1 || ph < 1) return;
+    CLIP(s, ox, oy, ox + pw, oy + ph);
+    for (int j = cy0; j < cy1; j++) {
+        int v0 = (int)((float)(j - oy) * ih / ph), v1 = CLAMP((int)((float)(j - oy + 1) * ih / ph), v0 + 1, ih);
+        u32 *row = s->px + j * s->pw;
+        for (int i = cx0; i < cx1; i++) {
+            int u0 = (int)((float)(i - ox) * iw / pw), u1 = CLAMP((int)((float)(i - ox + 1) * iw / pw), u0 + 1, iw);
+            if (v0 >= ih || u0 >= iw) continue;
+            u32 r = 0, g = 0, b = 0, n = 0;
+            for (int v = v0; v < v1 && v < v0 + 6; v++)
+                for (int u = u0; u < u1 && u < u0 + 6; u++, n++) { u32 c = px[v * iw + u]; r += c >> 16 & 255; g += c >> 8 & 255; b += c & 255; }
+            row[i] = n <= 1 ? px[v0 * iw + u0] : (r / n) << 16 | (g / n) << 8 | b / n;
+        }
+    }
+}
+
 // ---- wallpaper: O(log n), drawn to scale -------------------------------------------
 float curve_log(float t) { return t <= 0 ? 0 : log2f_(1 + t * 63) / 6; }
 static float curve_line(float t) { return t; }
@@ -295,6 +320,19 @@ void draw_wallpaper(Surf *s) {
     if (!strcmp(settings.wallpaper, "growth")) {
         graph(s, 0, top - span / 2, w + 1, span * 3 / 2, curve_square, 2, C_RED, 150);
         graph(s, 0, top - span / 2, w + 1, span * 3 / 2, curve_line, 2, C_BLUE, 150);
+    }
+    if (settings.wallpaper[0] == '/') { // a picture, cut to fill the screen
+        struct node *n = fs_find(NULL, settings.wallpaper);
+        int iw, ih;
+        u32 *px = n ? picture_load(n, &iw, &ih) : NULL;
+        if (px) {
+            int pw = w, ph = ih * w / iw;
+            if (ph < h) ph = h, pw = iw * h / ih;
+            draw_pixels(s, px, iw, ih, (w - pw) / 2, (h - ph) / 2, pw, ph);
+            fill_a(s, 0, 0, w, h, 0x141415, 90); // icons stay readable
+            kfree(px);
+            return;
+        }
     }
     // A warm wash below the curve that fades out with depth.
     int depth = PX(h * 42 / 100), base = PX(top + span);
