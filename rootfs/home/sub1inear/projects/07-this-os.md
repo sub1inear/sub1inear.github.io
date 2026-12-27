@@ -9,7 +9,7 @@ A 32-bit x86 kernel in C with its own bootloader, scheduler, filesystem, window 
 - **Files:** what you change in your home directory is saved to a second disk, which your browser keeps. A save is complete or it never happened.
 - **Desktop:** every icon is a file in `~/Desktop`. Move, rename or delete them, there or with `mv` and `rm`.
 - **Graphics:** software rendering with antialiased text. Only changed parts of the screen are redrawn.
-- **Browser:** Wikipedia articles are drawn by this OS, links and all. Other sites load live in the window, if they allow it.
+- **Browser:** tabs, bookmarks and a search engine. Search results and Wikipedia are drawn by this OS. Other sites load live in the window, if they allow it.
 - **Arduboy games:** Rift and ArduDemon run in the Ardens emulator. The page places it inside a window that this OS controls.
 - **In the browser:** v86 emulates the PC. The same disk image boots in QEMU.
 

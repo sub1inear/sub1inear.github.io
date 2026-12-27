@@ -532,25 +532,27 @@ static void handle(struct event *e) {
 // while its window is in front. The page hears about every change:
 //   embed ID X Y W H   show it there      embed ID hide   embed ID close
 static void embed_sync(void) {
-    static struct { const char *id; char sent[64]; } known[4];
+    static struct { char id[12], sent[64]; bool wanted; } known[20];
     Win *top = top_win();
-    for (int i = 0; i < nwins; i++) {
-        int k = 0;
-        if (!wins[i]->embed) continue;
-        while (k < LEN(known) && known[k].id != wins[i]->embed) k++;
-        if (k == LEN(known))
-            for (k = 0; k < LEN(known) - 1 && known[k].id;) k++;
-        known[k].id = wins[i]->embed;
-    }
+    for (int k = 0; k < LEN(known); k++) known[k].wanted = false;
+    for (int i = 0; i < nwins; i++)
+        for (int e = -1; e < LEN(wins[i]->embeds); e++) {
+            const char *id = e < 0 ? wins[i]->embed : wins[i]->embeds[e];
+            int slot = -1;
+            if (!id) continue;
+            for (int k = LEN(known) - 1; k >= 0; k--) if (!known[k].id[0]) slot = k;
+            for (int k = 0; k < LEN(known); k++) if (!strcmp(known[k].id, id)) slot = k;
+            if (slot < 0) continue;
+            strlcpy(known[slot].id, id, sizeof known[slot].id);
+            known[slot].wanted = true;
+        }
     for (int k = 0; k < LEN(known); k++) {
-        if (!known[k].id) continue;
-        Win *w = NULL;
-        for (int i = 0; i < nwins; i++)
-            if (wins[i]->embed == known[k].id) w = wins[i];
+        if (!known[k].id[0]) continue;
         char msg[64];
-        if (!w) snprintf(msg, sizeof msg, "%s close", known[k].id);
-        else if (w != top || menu.n) snprintf(msg, sizeof msg, "%s hide", w->embed);
+        if (!known[k].wanted) snprintf(msg, sizeof msg, "%s close", known[k].id);
+        else if (!top || menu.n || !top->embed || strcmp(top->embed, known[k].id)) snprintf(msg, sizeof msg, "%s hide", known[k].id);
         else { // in real pixels
+            Win *w = top;
             int x = w->x * gfx_scale >> 2, y = (w->y + w->embed_y) * gfx_scale >> 2;
             snprintf(msg, sizeof msg, "%s %d %d %d %d", w->embed, x, y, ((w->x + w->w) * gfx_scale >> 2) - x,
                      ((w->y + w->embed_y + w->embed_h) * gfx_scale >> 2) - y);
@@ -559,7 +561,7 @@ static void embed_sync(void) {
             strlcpy(known[k].sent, msg, sizeof known[k].sent);
             host_send("embed", msg);
         }
-        if (!w) known[k].id = NULL, known[k].sent[0] = 0;
+        if (!known[k].wanted) known[k].id[0] = known[k].sent[0] = 0;
     }
 }
 

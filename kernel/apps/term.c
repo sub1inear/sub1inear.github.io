@@ -154,6 +154,7 @@ int term_read(struct term *t, char *b, int n) {
             continue;
         }
         int k = t->keys[t->kr++ % LEN(t->keys)];
+        if (k == K_F1 || k == K_F2) continue;
         if (t->raw) t->ready = key_bytes(k, t->line);
         else if (k == '\b') {
             if (t->len) t->len--, term_write(t, "\b \b", 3);

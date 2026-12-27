@@ -2,7 +2,7 @@
 #include "os.h"
 
 struct panel { int section; };
-static const char *const sections[] = {"Appearance", "Clock", "Storage", "About"};
+static const char *const sections[] = {"Appearance", "Clock", "Browser", "Storage", "About"};
 static const struct { const char *name, *label; } papers[] = {{"curve", "O(log n)"}, {"growth", "Growth rates"}, {"grid", "Grid"}, {"plain", "Plain"}};
 
 static bool choice(Win *w, int *x, int y, const char *label, bool on) {
@@ -87,7 +87,24 @@ static void draw(Win *w) {
         } else textf(s, &F_TEXT, x, y + 5, C_DIM, "UTC%s%d:%02d", tz_minutes < 0 ? "-" : "+", off / 60, off % 60);
         break;
     }
-    case 2: {
+    case 2:
+        text(s, &F_BOLD, x, y, "Search engine", C_ACCENT);
+        y += 26;
+        cx = x;
+        for (int i = 0; i < nengines; i++) {
+            if (cx > x && cx + ui_button_w(engines[i].name) > x + width) cx = x, y += 36;
+            if (choice(w, &cx, y, engines[i].name, i == settings.engine)) settings.engine = i, save = true;
+        }
+        y += 36;
+        text(s, &F_TEXT, x, y, engines[settings.engine].about, C_DIM);
+        y += 40;
+        text(s, &F_BOLD, x, y, "Doodles on holidays", C_ACCENT);
+        y += 26;
+        cx = x;
+        if (choice(w, &cx, y, "On", settings.doodles)) settings.doodles = true, save = true;
+        if (choice(w, &cx, y, "Off", !settings.doodles)) settings.doodles = false, save = true;
+        break;
+    case 3: {
         u32 used, total;
         if (disk_usage(&used, &total)) {
             textf(s, &F_TEXT, x, y, C_TEXT, "%u KiB of %u MiB used", used >> 10, total >> 20);
@@ -105,7 +122,7 @@ static void draw(Win *w) {
         text(s, &F_TEXT, x, y + 34, "Also removes every file you made.", C_DIM);
         break;
     }
-    case 3:
+    case 4:
         text(s, &F_TEXT, x, y, OS_NAME " " OS_VERSION, C_TEXT);
         textf(s, &F_TEXT, x, y + 24, C_DIM, "%s at %u MHz", cpu_vendor(), cpu_mhz);
         textf(s, &F_TEXT, x, y + 48, C_DIM, "%u MiB of memory", (mem_total() + vm_total()) >> 20);
@@ -122,6 +139,12 @@ static void key(Win *w, int k) {
     if (k == '\033') w->closing = true;
 }
 static void closed(Win *w) { kfree(w->data); }
+void open_settings_at(const char *section) {
+    open_settings();
+    Win *w = wins[nwins - 1];
+    if (w->draw != draw) return;
+    for (int i = 0; i < LEN(sections); i++) if (!strcmp(sections[i], section)) ((struct panel *)w->data)->section = i;
+}
 void open_settings(void) {
     Win *w = win_new("settings", "", 600, 380, draw);
     if (!w) return;

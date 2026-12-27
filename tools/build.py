@@ -23,7 +23,7 @@ def git(*args):
 # ---- fonts ------------------------------------------------------------------
 ASCII = "".join(map(chr, range(32, 127)))
 # Order matters: glyph numbers continue after ASCII. Mirrored in fonts.h.
-EXTRA = "²√→←↑↓✓✗•·–—‘’“”…█▌░▒▓─│┌┐└┘├┤┬┴┼▲▼●○×≤≥∞□≈"
+EXTRA = "²√→←↑↓✓✗•·–—‘’“”…█▌░▒▓─│┌┐└┘├┤┬┴┼▲▼●○×≤≥∞□≈⋮⌂"
 FONTS = [("Regular", 8, 18, 13.34), ("Bold", 8, 18, 13.34), ("Bold", 12, 26, 20)]  # text, bold, heading
 SCALES = [4, 5, 6, 7, 8, 10, 12]  # quarters: 100% to 300%, also in web/index.html
 
@@ -126,6 +126,13 @@ def build_rootfs(posts):
         files[f"{HOME}/blog/{post['date']}-{post['slug']}.md"] = (stamp, post["text"].encode())
     log = git("log", "--format=%h %ad %s", "--date=short")
     files["/var/log/site.log"] = (now, log.encode())
+    # The name for the browser's start page: one byte of coverage per pixel.
+    font = ImageFont.truetype(str(ROOT / "tools/font/JetBrainsMono-Bold.ttf"), 160)
+    cell = round(font.getlength("s"))
+    logo = Image.new("L", (cell * 9, cell * 9 * 5 // 24))
+    ImageDraw.Draw(logo).text((0, logo.height), "sub1inear", 255, font, anchor="ls")
+    files["/usr/share/img/logo"] = (now, struct.pack("<8H", *logo.size, 1, 0, 8, 256, *logo.size)
+                                    + struct.pack("<256I", *(v * 0x10101 for v in range(256))) + logo.tobytes())
     images = [p for p in (ROOT / "blog/images").rglob("*") if p.suffix in (".gif", ".png", ".jpeg", ".jpg")]
     for p in images:
         # Conversion is slow, so results are kept, named after what went in.

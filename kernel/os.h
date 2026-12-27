@@ -316,6 +316,7 @@ struct win {
     int mx, my, wheel;
     bool down, clicked;
     int active; // widget holding the mouse
+    const char *embeds[12]; // more page content to keep alive, out of sight
     const char *embed; // page content shown over embed_h rows from embed_y
     int embed_y, embed_h;
     void (*link)(Win *, const char *url); // takes over links in documents
@@ -343,7 +344,7 @@ void menu_open(const struct menu_item *items, int n, Win *w); // at the mouse; w
 extern bool desktop_restart; // open the first windows again
 
 // ---------------------------------------------------------------- gui/settings.c
-extern struct settings { bool clock12, seconds, tz_manual; int accent, tz; char wallpaper[96]; } settings;
+extern struct settings { bool clock12, seconds, tz_manual, doodles; int accent, tz, engine; char wallpaper[96]; } settings;
 extern const struct accent { const char *name; u32 main, dim, hot; } accents[];
 extern const int naccents;
 void settings_load(void), settings_save(void); // save also applies
@@ -375,6 +376,7 @@ void field_set(struct field *f, const char *s), field_key(struct field *f, int k
 void ui_field(Win *w, int x, int y, int bw, struct field *f, bool focus); // height 28
 void clipboard_set(const char *s, int n);
 const char *clipboard_get(void);
+const char *ui_link_at_mouse(void); // in the document drawn last, or NULL
 void ui_bar(Win *w, int x, int y, int bw, int bh, int pct, u32 c);
 // Remembers where lines of a document fall, so only the visible part is laid
 // out. Zero it when the text changes.
@@ -422,5 +424,10 @@ void file_glyph(struct node *n, char *b, int cap), file_label(struct node *n, ch
 void file_move_into(struct node *n, struct node *dir), file_trash(struct node *n);
 void file_ask_rename(const char *path), file_ask_new(const char *dir, bool folder);
 void open_browser(void), browser_go(const char *address);
-void browser_reply(const char *what, int len); // from the web page
+void browser_reply(const char *what, u32 load, int len);
+extern const struct engine { const char *name, *url, *about; } engines[]; // for searching
+extern const int nengines;
+int draw_doodle(Win *w, const char *name, int top, int h);
+void draw_art(Surf *s, const char *const *rows, int n, int x, int y, int scale, u32 tint);
+void open_settings_at(const char *section); // from the web page
 void open_rift(void), open_ardudemon(void), open_dungeon(void), open_search(void), open_monitor(void);

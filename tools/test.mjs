@@ -241,39 +241,63 @@ const scenarios = {
   async browser() { // this test plays the part of the web page
     const m = await machine("browser");
     await m.ready();
-    const asked = () => m.sent.filter(s => s.startsWith("web ")).at(-1)?.match(/^web (\d+) (\d+) (.*)$/) ?? [];
+    const asked = () => m.sent.filter(s => s.startsWith("web ")).at(-1)?.match(/^web (\d+) (\d+) (\d+) (.*)$/) ?? [];
     const answer = async text => {
       const bytes = new TextEncoder().encode(text);
-      m.vm.write_memory(bytes, +asked()[1]);
-      m.host("browse --doc " + bytes.length);
+      m.vm.write_memory(bytes, +asked()[2]);
+      m.host(`browse --doc ${asked()[1]} ${bytes.length}`);
       await sleep(150);
     };
+    const wants = url => m.until(url, () => asked()[4] === url, 5000);
     m.host("open browser");
     await sleep(300);
-    m.shot("home");
+    m.shot("start");
     await m.type("hi & bye\n");
-    await m.until("search", () => asked()[3] === "https://en.wikipedia.org/w/index.php?search=hi%20%26%20bye");
-    await answer("# Results\n\n[First](https://en.wikipedia.org/wiki/First)\n" + "Some words on a line.\n".repeat(3000));
-    m.shot("doc");
-    await m.click(300, 250); // somewhere on the page, not on a link
-    for (let y = 160; y < 400 && asked()[3].includes("search="); y += 8) await m.click(340, y); // find the link
-    ok(asked()[3] === "https://en.wikipedia.org/wiki/First", "a link was followed");
-    m.host("browse example.com");
-    await m.until("address", () => asked()[3] === "https://example.com");
-    m.host("browse --frame");
-    const embed = () => m.sent.filter(s => /^embed web\d /.test(s)).at(-1);
-    await m.until("frame", () => /^embed web\d \d+ \d+ \d+ \d+$/.test(embed()));
+    await wants("os:search?q=hi%20%26%20bye");
+    m.shot("loading");
+    await answer("# hi & bye\n\n[First](https://en.wikipedia.org/wiki/First)\n*wikipedia.org*\n" + "Some words on a line.\n".repeat(3000));
+    m.shot("results");
+    await m.click(600, 400); // somewhere on the page, not on a link
+    for (let y = 180; y < 460 && asked()[4].includes("search?"); y += 8) await m.click(340, y); // find the link
+    ok(asked()[4] === "https://en.wikipedia.org/wiki/First", "a link was followed");
+    await answer("# First\nAn article.\n");
+    m.host("browse example.com"); // from outside: a tab of its own
+    await wants("https://example.com");
+    const site = asked()[1];
+    m.host("browse --frame " + site);
+    const embed = n => m.sent.filter(s => s.startsWith(`embed web${n} `)).at(-1);
+    await m.until("frame", () => /^embed web\d+ \d+ \d+ \d+ \d+$/.test(embed(site)));
     m.shot("frame");
-    m.host("open about");
-    await m.until("frame hidden", () => /hide$/.test(embed()));
-    m.host("browse http://a.b/c");
-    await m.until("frame closed", () => /close$/.test(embed()));
-    ok(asked()[3] === "https://a.b/c", "http becomes https");
-    await answer("x".repeat(262143)); // as long as the buffer allows
-    m.host("browse --back");
-    await m.until("back", () => asked()[3] === "https://example.com");
-    m.host("browse --doc 999999999"); // nonsense must not hurt
+    const ctrl = async code => { await m.scan(0x1d, code, code | 0x80, 0x9d); await sleep(150); };
+    await ctrl(0x14); // Ctrl-T: the site stays alive behind the new tab
+    await m.until("frame hidden", () => /hide$/.test(embed(site)));
+    await m.type("http://a.b/c\n");
+    await wants("https://a.b/c");
+    m.host(`browse --blocked ${asked()[1]} 0`);
     await sleep(200);
+    m.shot("blocked");
+    await ctrl(0x11); // Ctrl-W
+    await m.until("frame shown again", () => /\d$/.test(embed(site)));
+    m.host(`browse --blocked ${site} 1`); // a link inside it led nowhere
+    await m.until("frame closed", () => /close$/.test(embed(site)));
+    m.shot("left");
+    m.host("browse c.d");
+    await wants("https://c.d");
+    await answer("x".repeat(262143)); // as long as the buffer allows
+    m.host("browse --back " + asked()[1]); // nothing to go back to
+    m.host(`browse --doc ${asked()[1]} 999999999`); // nonsense must not hurt
+    m.host("browse --doc 12345 5");
+    for (const name of ["new-year", "halloween", "christmas"]) {
+      await ctrl(0x14);
+      await m.type(`os:doodle/${name}\n`);
+      await sleep(700);
+      m.shot(name);
+    }
+    m.host("settings");
+    await sleep(200);
+    await m.scan(0xe0, 0x50, 0xe0, 0xd0, 0xe0, 0x50, 0xe0, 0xd0);
+    await sleep(200);
+    m.shot("settings");
     ok(!m.log.includes("panic"), "no panic");
   },
   async games() { // the page is told where Ardens belongs, and when to hide it

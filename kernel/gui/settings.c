@@ -22,7 +22,7 @@ static void apply(void) {
     desktop_restyle();
 }
 void settings_load(void) {
-    struct settings s = {.wallpaper = "curve"};
+    struct settings s = {.wallpaper = "curve", .doodles = true};
     struct node *n = fs_find(NULL, PATH);
     char *text = n && !n->dir ? fs_read(n, NULL) : NULL;
     for (char *p = text; p && *p;) {
@@ -35,6 +35,8 @@ void settings_load(void) {
             if (!strcmp(p, "clock")) s.clock12 = atoi(v) == 12;
             else if (!strcmp(p, "seconds")) s.seconds = !strcmp(v, "on");
             else if (!strcmp(p, "timezone")) s.tz_manual = strcmp(v, "auto") != 0, s.tz = s.tz_manual ? CLAMP(atoi(v), -720, 840) : 0;
+            else if (!strcmp(p, "doodles")) s.doodles = !strcmp(v, "on");
+            else if (!strcmp(p, "search")) { for (int i = 0; i < nengines; i++) if (!strcmp(v, engines[i].name)) s.engine = i; }
             else if (!strcmp(p, "wallpaper")) strlcpy(s.wallpaper, v, sizeof s.wallpaper);
             else if (!strcmp(p, "accent"))
                 for (int i = 0; i < naccents; i++) if (!strcmp(v, accents[i].name)) s.accent = i;
@@ -49,8 +51,9 @@ void settings_load(void) {
 void settings_save(void) {
     char b[400], tz[16] = "auto";
     if (settings.tz_manual) snprintf(tz, sizeof tz, "%d", settings.tz);
-    int n = snprintf(b, sizeof b, "clock %d\nseconds %s\ntimezone %s\naccent %s\nwallpaper %s\n", settings.clock12 ? 12 : 24,
-                     settings.seconds ? "on" : "off", tz, accents[settings.accent].name, settings.wallpaper);
+    int n = snprintf(b, sizeof b, "clock %d\nseconds %s\ntimezone %s\naccent %s\nwallpaper %s\nsearch %s\ndoodles %s\n", settings.clock12 ? 12 : 24,
+                     settings.seconds ? "on" : "off", tz, accents[settings.accent].name, settings.wallpaper,
+                     engines[settings.engine].name, settings.doodles ? "on" : "off");
     struct node *f = fs_create(NULL, PATH, false);
     if (!f || !fs_write(f, b, n, false)) toast("Could not save the settings.");
     apply();

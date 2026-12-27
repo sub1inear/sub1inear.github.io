@@ -120,6 +120,13 @@ struct ink {
 };
 static const char *hot_url, *next_hot;
 
+const char *ui_link_at_mouse(void) {
+    static char url[256];
+    int i = 0;
+    for (; hot_url && hot_url[i] && !strchr(") \n", hot_url[i]) && i < 255; i++) url[i] = hot_url[i];
+    url[i] = 0;
+    return hot_url ? url : NULL;
+}
 static void copy_until(char *d, int cap, const char *s, const char *stops) {
     int i = 0;
     for (; i < cap - 1 && s[i] && !strchr(stops, s[i]); i++) d[i] = s[i];

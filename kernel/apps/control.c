@@ -47,7 +47,7 @@ R(edit) {
 R(browse) {
     UNUSED;
     if (argc > 1 && starts(argv[1], "--")) { // answers from the web page
-        browser_reply(argv[1] + 2, argc > 2 ? atoi(argv[2]) : 0);
+        browser_reply(argv[1] + 2, argc > 2 ? atoi(argv[2]) : 0, argc > 3 ? atoi(argv[3]) : 0);
         return 0;
     }
     char address[256];
